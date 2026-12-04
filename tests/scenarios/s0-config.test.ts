@@ -63,6 +63,7 @@ describe("SCN-0002 配置与自检", () => {
         DSH_BIN: fakeAcp,
         AF_NODE_BIN: process.execPath,
         HUNDSUN_PUBLIC_API_KEY: "k",
+        AF_LLM_BASE_URL: "http://llm.test/v1",
         FAKE_ACP_HOME_FILE: homeFile,
       },
       execPath: join(runDir, "agent-flow-client"),

@@ -13,7 +13,7 @@ const SERVER = join(ROOT, "mcp", "signal.mjs");
 const WORKSPACE = join(ROOT, "workspace");
 const DSH_HOME = join(ROOT, "dsh-home");
 const PATCH = join(ROOT, "patch.json");
-const ENTRY = "~/agent/deepseek-harness/apps/cli/lib/bin.js";
+const ENTRY = process.env.DSH_BIN ?? join(process.env.HOME ?? "/tmp", "agent/deepseek-harness/apps/cli/lib/bin.js");
 
 mkdirSync(LOG_DIR, { recursive: true });
 mkdirSync(WORKSPACE, { recursive: true });
@@ -22,7 +22,7 @@ writeFileSync(MCP_LOG, "");
 
 function envFile() {
   const map = {};
-  for (const line of readFileSync("~/harness/agent-flow-client/.env", "utf8").split("\n")) {
+  for (const line of readFileSync(join(process.env.HOME ?? "/tmp", "harness/agent-flow-client/.env"), "utf8").split("\n")) {
     const match = /^([A-Z0-9_]+)=(.*)$/.exec(line.trim());
     if (match) map[match[1]] = match[2];
   }

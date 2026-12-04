@@ -51,6 +51,7 @@ async function setup(options: { prompt: string; timeoutMs?: number; skill?: bool
     DSH_BIN: fakeAcp,
     AF_NODE_BIN: process.execPath,
     HUNDSUN_PUBLIC_API_KEY: "test-key",
+    AF_LLM_BASE_URL: "http://llm.test/v1",
   };
   return { runDir, requestPath, container, env };
 }

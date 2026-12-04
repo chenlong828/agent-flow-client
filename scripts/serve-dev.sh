@@ -89,6 +89,18 @@ if [ "$has_config" -eq 0 ]; then
   fi
 fi
 
+# 模型端点与凭据只在本机 .env（gitignored）：只补未设置的变量，不覆盖显式环境。
+if [ -f "$repo_root/.env" ]; then
+  while IFS='=' read -r env_key env_value; do
+    case "$env_key" in
+      "" | \#*) continue ;;
+    esac
+    if [ -z "$(printenv "$env_key" || true)" ]; then
+      export "$env_key=$env_value"
+    fi
+  done < "$repo_root/.env"
+fi
+
 if [ "$command_name" = "start" ] || [ "$command_name" = "restart" ]; then
   set -- "$@" --dev
 fi

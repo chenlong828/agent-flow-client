@@ -10,7 +10,7 @@ import { join, resolve } from "node:path";
 const ROOT = process.env.AF_SPIKE_RUN ?? join(tmpdir(), "af-mcp-spike-discover");
 mkdirSync(ROOT, { recursive: true });
 const LOG = join(ROOT, "discover-ignore.jsonl");
-const DSH_ENTRY = "~/agent/deepseek-harness/apps/cli/lib/bin.js";
+const DSH_ENTRY = process.env.DSH_BIN ?? join(process.env.HOME ?? "/tmp", "agent/deepseek-harness/apps/cli/lib/bin.js");
 const WORKSPACE = join(ROOT, "workspace");
 const DSH_HOME = join(ROOT, "dsh-home-discover");
 const PATCH = join(ROOT, "patch.json");
@@ -45,7 +45,7 @@ writeFileSync(
 );
 
 const env = {};
-for (const line of readFileSync("~/harness/agent-flow-client/.env", "utf8").split("\n")) {
+for (const line of readFileSync(join(process.env.HOME ?? "/tmp", "harness/agent-flow-client/.env"), "utf8").split("\n")) {
   const m = /^([A-Z0-9_]+)=(.*)$/.exec(line.trim());
   if (m) env[m[1]] = m[2];
 }

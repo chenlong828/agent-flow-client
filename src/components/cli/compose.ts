@@ -10,6 +10,7 @@ import { NodeExecutor } from "../executor/executor.ts";
 import { LocalScheduler } from "./local-scheduler.ts";
 import { FileSignal } from "../signal/signal.ts";
 import type { AppConfig } from "./config.ts";
+import { ConfigError } from "./config-error.ts";
 import type { LocalRunRequest } from "./request.ts";
 
 export type RunBundle = {
@@ -25,10 +26,18 @@ export type RunBundle = {
 };
 
 function modelFromEnv(env: Record<string, string | undefined>): ProfileModel {
+  const baseUrl = env.AF_LLM_BASE_URL?.trim() || S0_MODEL.baseUrl;
+  if (baseUrl === "") {
+    throw new ConfigError(
+      "config_invalid",
+      "缺少 AF_LLM_BASE_URL：模型端点不写进仓库，请在运行环境提供",
+      2,
+    );
+  }
   return {
     ...S0_MODEL,
     model: env.AF_MODEL?.trim() || S0_MODEL.model,
-    baseUrl: env.AF_LLM_BASE_URL?.trim() || S0_MODEL.baseUrl,
+    baseUrl,
   };
 }
 

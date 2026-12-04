@@ -15,7 +15,8 @@ export type ProfileModel = {
 export const S0_MODEL: ProfileModel = {
   provider: "hundsun-public",
   model: "hs-deepseek-flash-latest",
-  baseUrl: "http://<llm-gateway>:<port>/v1",
+  /** 模型端点不在仓库内配置：由运行环境的 AF_LLM_BASE_URL 提供。 */
+  baseUrl: "",
   apiKeyEnv: "HUNDSUN_PUBLIC_API_KEY",
   input: ["text", "image"],
 };

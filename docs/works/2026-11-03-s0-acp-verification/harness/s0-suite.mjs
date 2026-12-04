@@ -16,7 +16,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 const HERE = path.dirname(new URL(import.meta.url).pathname)
-const DEFAULT_DSH = '~/agent/deepseek-harness/apps/cli/lib/bin.js'
+const DEFAULT_DSH = process.env.DSH_BIN ?? `${process.env.HOME}/agent/deepseek-harness/apps/cli/lib/bin.js`
 const DEFAULT_HOME = '/tmp/dsh-s0/home'
 const DEFAULT_AGENTS = '/tmp/dsh-s0/agents'
 const DEFAULT_WORK = '/tmp/dsh-s0/ws'

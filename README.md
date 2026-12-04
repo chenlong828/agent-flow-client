@@ -28,6 +28,13 @@ bun run typecheck
 
 Bun 已安装在 `~/.bun/bin` 并加入 `PATH`；项目不携带本地 Bun。
 
+模型端点不在仓库内：运行 `run` / `serve` 前用环境变量提供，缺省会直接报 `config_invalid`（不要在仓库里写真实地址）：
+
+```bash
+export AF_LLM_BASE_URL=<OpenAI 兼容端点>/v1   # 例如 http://<llm-gateway>:<port>/v1
+export HUNDSUN_PUBLIC_API_KEY=<密钥>
+```
+
 ## 与调度器联调
 
 `serve` 按 executor contract v3 对接五个端点：`POST /api/v1/executor/poll`、`POST /api/v1/executor/tasks/{taskId}/result`、`GET /api/v1/executor/skill-packages/{packageId}`、`POST /api/v1/executor/tasks/{taskId}/session-log`、`POST /api/v1/executor/runs/{runId}/archive`；另有加法端点 `GET /api/v1/executor/runs/{runId}/inputs` 与 `GET /api/v1/executor/runs/{runId}/inputs/{inputId}`（初始资料，2026-11-19）。

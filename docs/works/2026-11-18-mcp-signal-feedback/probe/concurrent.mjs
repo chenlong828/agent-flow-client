@@ -9,11 +9,11 @@ const LOG = join(ROOT, "logs", "concurrent-mcp.jsonl");
 const SERVER = join(ROOT, "mcp", "signal.mjs");
 const WORKSPACE = join(ROOT, "workspace");
 const PATCH = join(ROOT, "patch.json");
-const ENTRY = "~/agent/deepseek-harness/apps/cli/lib/bin.js";
+const ENTRY = process.env.DSH_BIN ?? join(process.env.HOME ?? "/tmp", "agent/deepseek-harness/apps/cli/lib/bin.js");
 writeFileSync(LOG, "");
 
 const env = {};
-for (const line of readFileSync("~/harness/agent-flow-client/.env", "utf8").split("\n")) {
+for (const line of readFileSync(join(process.env.HOME ?? "/tmp", "harness/agent-flow-client/.env"), "utf8").split("\n")) {
   const m = /^([A-Z0-9_]+)=(.*)$/.exec(line.trim());
   if (m) env[m[1]] = m[2];
 }
