@@ -54,6 +54,12 @@ if [ "${DSH_HOME:-}" = "$HOME/.dsh" ]; then
   unset DSH_HOME
 fi
 
+# 其余 DSH_* 是 DSH 会话的上下文，会被 client 拉起的 DSH 子进程继承（client 以
+# {...process.env} 起 DSH），起 client 前清掉；DSH_SESSION_ID 留给 serve-bg 做沙箱守卫。
+for dsh_var in DSH_PROFILE DSH_PROFILE_DIR DSH_WEB_URL DSH_INSTALL_DIR DSH_NODE_EXECUTABLE DSH_SHELL; do
+  unset "${dsh_var}" 2>/dev/null || true
+done
+
 command_name="start"
 if [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; then
   command_name="$1"
