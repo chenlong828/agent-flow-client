@@ -39,6 +39,7 @@ export type AppConfig = Readonly<{
     maxStreams: number;
     rawEnabled: boolean;
     richStreamEnabled: boolean;
+    workspaceFilesEnabled: boolean;
     retentionDays: number;
     maxBytes: number;
     maxAttemptEventBytes: number;

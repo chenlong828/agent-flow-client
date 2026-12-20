@@ -23,6 +23,8 @@ export type GatewayOptions = {
   pollTimeoutMs?: number;
   retry?: RetryOptions;
   audit?: (event: string, detail?: Record<string, unknown>) => void;
+  /** 额外能力 token；`run-inputs` 始终声明，由组合根按已启动的能力追加。 */
+  extraCapabilities?: readonly string[];
 };
 
 const POLL_TIMEOUT_MS = 40_000;
@@ -31,23 +33,32 @@ const PACKAGE_TIMEOUT_MS = 60_000;
 const SESSION_LOG_TIMEOUT_MS = 120_000;
 const ARCHIVE_TIMEOUT_MS = 300_000;
 const RUN_INPUT_TIMEOUT_MS = 120_000;
-/** `EXE-01` 能力声明：只随 poll 发送，服务端据此判断可派发带初始资料的 run。 */
-const CAPABILITIES: Record<string, string> = { "X-Executor-Capabilities": "run-inputs" };
+const RUN_INPUTS_CAPABILITY = "run-inputs";
+
+function capabilityHeaders(extra: readonly string[] | undefined): Record<string, string> {
+  const tokens = [RUN_INPUTS_CAPABILITY];
+  for (const token of extra ?? []) {
+    if (token !== "" && !tokens.includes(token)) tokens.push(token);
+  }
+  return { "X-Executor-Capabilities": tokens.join(",") };
+}
 
 /** 调度器 HTTP 防腐层（CMP-gateway，v2）：poll / result / skill-packages。 */
 export class HttpScheduler implements SchedulerPort, RunInputPort {
   readonly #transport: HttpTransport;
   readonly #options: GatewayOptions;
   readonly #pollTimeoutMs: number;
+  readonly #capabilityHeaders: Record<string, string>;
 
   constructor(options: GatewayOptions) {
     this.#options = options;
     this.#transport = options.transport;
     this.#pollTimeoutMs = options.pollTimeoutMs ?? POLL_TIMEOUT_MS;
+    this.#capabilityHeaders = capabilityHeaders(options.extraCapabilities);
   }
 
   async poll(request: PollRequest): Promise<PollResponse> {
-    const result = await this.#transport.post("/poll", serializePollRequest(request), this.#pollTimeoutMs, CAPABILITIES);
+    const result = await this.#transport.post("/poll", serializePollRequest(request), this.#pollTimeoutMs, this.#capabilityHeaders);
     return parsePollResponse(result.body);
   }
 

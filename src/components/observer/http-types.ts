@@ -41,6 +41,37 @@ export type RunFileContent = {
   fetchedAt: string;
 };
 
+export type WorkspaceFileEntry = {
+  name: string;
+  type: "file" | "dir" | "symlink" | "other";
+  sizeBytes: number | null;
+  modifiedAt: string;
+};
+
+export type WorkspaceFileListing = {
+  home: string;
+  path: string;
+  entries: WorkspaceFileEntry[];
+  truncated: boolean;
+};
+
+export type WorkspaceFileContent = {
+  path: string;
+  name: string;
+  sizeBytes: number;
+  modifiedAt: string;
+  content: string | null;
+  encoding: "utf-8" | null;
+  binary: boolean;
+  truncated: boolean;
+};
+
+export interface WorkspaceFilesPort {
+  listDirectory(input: { path?: string }): Promise<WorkspaceFileListing>;
+  readFile(input: { path: string }): Promise<WorkspaceFileContent>;
+  createDirectory(input: { path: string }): Promise<{ path: string }>;
+}
+
 export type ObserverConfig = {
   enabled: boolean;
   required: boolean;
@@ -51,6 +82,7 @@ export type ObserverConfig = {
   maxStreams: number;
   rawEnabled: boolean;
   richStreamEnabled: boolean;
+  workspaceFilesEnabled: boolean;
   retentionDays: number;
   maxBytes: number;
   maxAttemptEventBytes: number;
@@ -63,6 +95,7 @@ export type ObserverDeps = {
   rich: RichStreamPort;
   runs: RunRegistryPort;
   files: RunFilePort;
+  workspaceFiles?: WorkspaceFilesPort;
   archive: SessionArchivePort;
   now?: () => Date;
   logger?: (event: string, detail?: Record<string, unknown>) => void;

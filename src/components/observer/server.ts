@@ -4,6 +4,7 @@ import { OBSERVABILITY_VERSION } from "./types.ts";
 import { errorResponse, json } from "./http.ts";
 import { attemptDetail, attemptLogs, health, listAttempts, raw, runFileContent, runFiles, sessionDetail, sessionEvents } from "./routes.ts";
 import { attemptStream, sessionStream } from "./sse.ts";
+import { routeWorkspace } from "./workspace-routes.ts";
 import type { ObserverConfig, ObserverDeps, RunFileRoot } from "./http-types.ts";
 import { attemptStats } from "./attempt-query.ts";
 import { join } from "node:path";
@@ -26,26 +27,31 @@ export function createObserverHandler(deps: ObserverDeps): (request: Request) =>
   return async function handle(request: Request): Promise<Response> {
     const requestId = request.headers.get("x-request-id") ?? undefined;
     try {
-      if (request.method !== "GET") throw new ObserverError(405, "method_not_allowed", "只支持 GET");
       if (!authorized(request, deps.config)) throw new ObserverError(401, "unauthorized", "未授权");
       const url = new URL(request.url);
       if (!url.pathname.startsWith(BASE)) throw new ObserverError(404, "not_found", "路径不存在");
       const path = url.pathname.slice(BASE.length);
       const segments = path.split("/").filter((item) => item !== "");
-      const response = await route(deps, request, url, segments, {
-        startedAt,
-        now,
-        streams: () => activeStreams,
-        openStream: () => {
-          if (activeStreams >= (deps.config.maxStreams || MAX_STREAMS_DEFAULT)) {
-            throw new ObserverError(429, "rate_limited", "SSE 并发超限");
-          }
-          activeStreams += 1;
-          return () => {
-            activeStreams = Math.max(0, activeStreams - 1);
-          };
-        },
-      });
+      let response: Response;
+      if (segments[0] === "workspace") {
+        response = await routeWorkspace(deps, request, url, segments);
+      } else {
+        if (request.method !== "GET") throw new ObserverError(405, "method_not_allowed", "只支持 GET");
+        response = await route(deps, request, url, segments, {
+          startedAt,
+          now,
+          streams: () => activeStreams,
+          openStream: () => {
+            if (activeStreams >= (deps.config.maxStreams || MAX_STREAMS_DEFAULT)) {
+              throw new ObserverError(429, "rate_limited", "SSE 并发超限");
+            }
+            activeStreams += 1;
+            return () => {
+              activeStreams = Math.max(0, activeStreams - 1);
+            };
+          },
+        });
+      }
       if (requestId !== undefined) response.headers.set("x-request-id", requestId);
       return response;
     } catch (error) {

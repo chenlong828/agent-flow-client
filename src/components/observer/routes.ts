@@ -27,6 +27,7 @@ export async function health(deps: ObserverDeps, startedAt: number, activeStream
     registeredRuns: deps.runs.count === undefined ? 0 : await deps.runs.count(),
     filesEnabled: deps.config.enabled,
     richStreamEnabled: deps.config.richStreamEnabled,
+    workspaceFilesEnabled: deps.config.workspaceFilesEnabled,
     authRequired: deps.config.token !== null && deps.config.token !== "",
     activeStreams,
   };

@@ -13,6 +13,7 @@ import { S0_MODEL } from "../runtime/profile.ts";
 import { FileRunRegistry } from "../store/runs.ts";
 import { FileSignal } from "../signal/signal.ts";
 import { setupObserver, type ObserverSetup } from "./observer-setup.ts";
+import { pollExtraCapabilities } from "./poll-capabilities.ts";
 import type { ObservationPort, RunInputPort } from "../executor/ports.ts";
 import type { AppConfig } from "./config.ts";
 import { ConfigError } from "./config-error.ts";
@@ -137,8 +138,8 @@ export async function composeForServe(
   });
   const gateway = new HttpScheduler({
     transport,
-    audit: (event, detail) =>
-      logger.log({ level: "info", event, ...(detail === undefined ? {} : { msg: JSON.stringify(detail) }) }),
+    extraCapabilities: pollExtraCapabilities(config.observability, setup.advertiseUrl !== undefined),
+    audit: (event, detail) => logger.log({ level: "info", event, ...(detail === undefined ? {} : { msg: JSON.stringify(detail) }) }),
   });
   const assets = new LocalAssets({}, {
     cacheRoot: join(stateRoot, "cache", "skills"),

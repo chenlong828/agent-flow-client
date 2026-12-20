@@ -24,6 +24,7 @@ const config: ObserverConfig = {
   maxStreams: 5,
   rawEnabled: true,
   richStreamEnabled: true,
+  workspaceFilesEnabled: false,
   retentionDays: 7,
   maxBytes: 1024 * 1024,
   maxAttemptEventBytes: 1024 * 1024,

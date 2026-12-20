@@ -348,7 +348,23 @@ describe("观测面配置", () => {
       maxStreams: 20,
       rawEnabled: true,
       richStreamEnabled: true,
+      workspaceFilesEnabled: false,
     });
+  });
+
+  test("workspace_files_enabled 默认 false；开启需要 enabled=true", async () => {
+    const { runDir, homeDir } = await fixture(`
+[observability.http]
+workspace_files_enabled = true
+`);
+    const config = await loadConfig({ runDir, env: {}, homeDir });
+    expect(config.observability.workspaceFilesEnabled).toBe(true);
+
+    await writeFile(join(runDir, ".config"), `[observability.http]\nenabled = false\nworkspace_files_enabled = true\n`);
+    const error = await loadConfig({ runDir, env: {}, homeDir }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(ConfigError);
+    expect((error as ConfigError).code).toBe("config_invalid");
+    expect((error as ConfigError).exitCode).toBe(2);
   });
 
   test("非 loopback 无 token 拒绝启动", async () => {

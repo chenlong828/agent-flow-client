@@ -2,7 +2,7 @@
 layer: design
 module: global
 status: current
-updated: 2026-11-12
+updated: 2026-12-19
 ---
 
 # 场景 UC → 测试矩阵（executor contract v3）
@@ -78,3 +78,18 @@ updated: 2026-11-12
 
 - `TC-EXEC-001`…`004` 与 `TC-CONFIG-001`…`004` 是锚点；新增/改 UC 时同步更新本表。
 - v3 关键门禁：空日志可结算、日志先于结果、task-space 只建目录、归档后台不阻塞 poll、`archivedRuns` 确认、结果先落盘后补报、并发不串、取消无残留。
+
+## 5. 工作区文件面专项（`client-workspace-files-v1`，2026-12-19）
+
+来源：编排侧 `REQ-0009` / `SCN-0310` 交接；client 侧契约与验收见 [`contracts/client-workspace-files-v1.md`](contracts/client-workspace-files-v1.md)、工序 [`2026-12-19-workspace-files`](../works/2026-12-19-workspace-files/brief.md)。
+
+| 能力 | 主责组件 | 测试文件 | 测试 ID | 状态 |
+|---|---|---|---|---|
+| 配置开关、默认关闭、能力声明 | `CMP-cli` / `CMP-gateway` | `tests/components/cli/{config,poll-capabilities}.test.ts`、`tests/scenarios/v3-serve.test.ts` | `TC-WSF-110` | existing |
+| `W-01` 列目录、home、排序、2000 与截断 | `CMP-workspace-files` / `CMP-observer` | `tests/components/workspace-files/files.test.ts`、`tests/components/observer/workspace.test.ts` | `TC-WSF-001`/`002`/`101`/`102` | existing |
+| `W-02` 文本、二进制、1 MiB、UTF-8 边界、符号链接 | `CMP-workspace-files` / `CMP-observer` | 同上 | `TC-WSF-003`/`004`/`005`/`102` | existing |
+| `W-03` 建目录、已存在、父目录、不递归 | `CMP-workspace-files` / `CMP-observer` | 同上 | `TC-WSF-006`/`101`/`104` | existing |
+| 路径校验正反例 | `CMP-workspace-files` | `tests/components/workspace-files/paths.test.ts` | 路径用例 | existing |
+| 鉴权、方法、请求体边界、关闭行为 | `CMP-observer` | `tests/components/observer/workspace.test.ts` | `TC-WSF-103`/`104` | existing |
+| 组合根装配（开关开启后可访问） | `CMP-cli` | `tests/components/cli/observer-setup.test.ts` | — | existing |
+| 真实联调（`API-66`–`API-68`） | 编排侧 + client | 编排侧收敛工序（真实 client 模块）；运行中 dev client 的 health + `API-66` | — | existing（完整 CLI 的 `API-67`/`API-68`/`API-63`–`API-65` 待补） |

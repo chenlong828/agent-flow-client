@@ -3,7 +3,7 @@ layer: design
 module: execution-plane
 component: CMP-workspace
 status: active
-updated: 2026-11-18
+updated: 2026-12-19
 ---
 
 # CMP-workspace 组件规格
@@ -28,7 +28,8 @@ updated: 2026-11-18
   - 仓库 clone/检出/初始化，以及任何 git 命令（`git submodule update`、`git commit` 等）；由准备阶段或节点内的人/模型在项目目录内完成；
   - 技能包内容与安装（`CMP-assets`）；
   - 仓库内容语义、产物解析；
-  - session/进程管理。
+  - session/进程管理；
+  - 任意路径的工作区文件面（`W-01`–`W-03`，由 `CMP-workspace-files` 提供）；本组件的路径约束仍只用于容器与运行文件。
 - **变化轴**：容器布局校验（普通容器 / git 超项目）、清理策略、路径约束。
 - **删除测试**：删掉后路径约束会散进 assets 与 runtime——真边界。
 

@@ -23,15 +23,21 @@ export function resolveObservability(
 
 function resolveObservabilityHttp(http: RawTable, schedulerToken: string | null): Pick<
   AppConfig["observability"],
-  "enabled" | "required" | "bind" | "port" | "advertiseUrl" | "token" | "maxStreams" | "rawEnabled" | "richStreamEnabled"
+  "enabled" | "required" | "bind" | "port" | "advertiseUrl" | "token" | "maxStreams" | "rawEnabled" | "richStreamEnabled" | "workspaceFilesEnabled"
 > {
+  const enabled = readBool(http, "enabled", "[observability.http].enabled") ?? true;
+  const workspaceFilesEnabled = readBool(http, "workspace_files_enabled", "[observability.http].workspace_files_enabled") ?? false;
+  if (workspaceFilesEnabled && !enabled) {
+    throw new ConfigError("config_invalid", "[observability.http].workspace_files_enabled 需要 [observability.http].enabled=true", 2);
+  }
   return {
-    enabled: readBool(http, "enabled", "[observability.http].enabled") ?? true,
+    enabled,
     required: readBool(http, "required", "[observability.http].required") ?? false,
     ...resolveObserverEndpoint(http, schedulerToken),
     maxStreams: readInt(http, "max_streams", "[observability.http].max_streams", 1, 200) ?? 20,
     rawEnabled: readBool(http, "raw_enabled", "[observability.http].raw_enabled") ?? true,
     richStreamEnabled: readBool(http, "rich_stream_enabled", "[observability.http].rich_stream_enabled") ?? true,
+    workspaceFilesEnabled,
   };
 }
 

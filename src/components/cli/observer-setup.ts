@@ -4,6 +4,7 @@ import { ObserverHealth } from "../observer/health.ts";
 import { ObservationRecorder } from "../observer/recorder.ts";
 import { SessionRichHub } from "../observer/rich-hub.ts";
 import { startObserverServer, type ObserverHandle } from "../observer/server.ts";
+import { AbsoluteWorkspaceFiles } from "../workspace-files/files.ts";
 import type { AppConfig } from "./config.ts";
 import type { Logger } from "../observability/logger.ts";
 import type { RunRegistryPort } from "../observer/http-types.ts";
@@ -43,6 +44,9 @@ export async function setupObserver(input: {
       rich,
       runs: input.runs,
       files: new (await import("../workspace/files.ts")).WorkspaceFileReader(),
+      ...(input.config.observability.workspaceFilesEnabled
+        ? { workspaceFiles: new AbsoluteWorkspaceFiles() }
+        : {}),
       archive: new FileSessionArchive({ stateRoot: input.stateRoot }),
       health,
       logger: (event, detail) =>

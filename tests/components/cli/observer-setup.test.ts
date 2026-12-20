@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setupObserver } from "../../../src/components/cli/observer-setup.ts";
@@ -23,6 +23,7 @@ function config(overrides: Record<string, unknown>): AppConfig {
       maxStreams: 20,
       rawEnabled: true,
       richStreamEnabled: true,
+      workspaceFilesEnabled: false,
       retentionDays: 7,
       maxBytes: 1024 * 1024,
       maxAttemptEventBytes: 1024 * 1024,
@@ -82,5 +83,34 @@ describe("observer setup", () => {
     expect(setup.advertiseUrl).toBe("http://127.0.0.1:17890/api/v1/observability");
     setup.observer?.cleanup();
     setup.observer?.handle.stop();
+  });
+
+  test("workspace_files_enabled 时工作区文件面经 HTTP 可访问", async () => {
+    const root = await stateRoot();
+    const sample = join(root, "sample");
+    await mkdir(sample);
+    await writeFile(join(sample, "a.txt"), "hi");
+    const setup = await setupObserver({
+      config: config({ port: 0, workspaceFilesEnabled: true }),
+      stateRoot: root,
+      runs,
+      logger,
+    });
+    const handle = setup.observer?.handle;
+    if (handle === undefined) throw new Error("observer 未启动");
+    try {
+      const response = await fetch(
+        `http://127.0.0.1:${handle.port}/api/v1/observability/workspace/files?path=${encodeURIComponent(sample)}`,
+      );
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        path: sample,
+        truncated: false,
+        entries: [{ name: "a.txt", type: "file", sizeBytes: 2 }],
+      });
+    } finally {
+      setup.observer?.cleanup();
+      handle.stop();
+    }
   });
 });

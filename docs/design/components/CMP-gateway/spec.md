@@ -3,7 +3,7 @@ layer: design
 module: execution-plane
 component: CMP-gateway
 status: active
-updated: 2026-11-12
+updated: 2026-12-19
 ---
 
 # CMP-gateway 组件规格（v3）
@@ -15,7 +15,7 @@ updated: 2026-11-12
 ## 1. 职责与边界
 
 - **单元 / 层**：组件；L0 基础设施；HTTP 防腐层。
-- **负责**：五端点 `poll`/`reportResult`/`downloadPackage`/`uploadSessionLog`/`uploadArchive`，加法端点 `listRunInputs`/`downloadRunInput`（`EXE-06/07`）；Bearer 鉴权与开发期 `X-Client-Id` 自报身份；`X-Executor-Protocol: 3`；超时/重试；HTTP 错误信封归一。
+- **负责**：五端点 `poll`/`reportResult`/`downloadPackage`/`uploadSessionLog`/`uploadArchive`，加法端点 `listRunInputs`/`downloadRunInput`（`EXE-06/07`）；Bearer 鉴权与开发期 `X-Client-Id` 自报身份；`X-Executor-Protocol: 3`；超时/重试；HTTP 错误信封归一；poll 能力头（`run-inputs` + 组合根注入的额外 token）。
 - **不负责**：任务状态机（executor）、结果语义（result）、进程/文件（runtime/workspace/assets）、调度器内部任务列表。
 - **变化轴**：调度器协议。
 
@@ -32,7 +32,7 @@ updated: 2026-11-12
 | `downloadRunInput(ref)` | `GET {ref.downloadPath}`（`getBytes`，120s，5xx/网络退避）；路径必须匹配 `/runs/{runId}/inputs/{inputId}` 且 `inputId` 一致 | `Uint8Array` | `protocol_error`、`input_not_found`、`unreachable`、`timeout` |
 
 - 公共头：`Authorization: Bearer <token>`、`X-Executor-Protocol: 3`、`X-Request-Id`、`X-Client-Id`（总是带，取值见 `CMP-cli` 配置）、`X-Client-Address`（可选，仅服务端展示）。
-- poll 额外带 `X-Executor-Capabilities: run-inputs`（`C-18`）；只给 poll 带，其它请求不带。
+- poll 额外带 `X-Executor-Capabilities`：`run-inputs` 始终声明（`C-18`）；`extraCapabilities` 由组合根按已启动的能力注入，工作区文件面开启且观测 HTTP 启动成功时追加 `workspace-files`（`C-20`）；只给 poll 带，其它请求不带。
 - 没有 `runId`/`register`/`heartbeat`/`claim`/`renew`/`bindSession`；`clientId` 只作为请求头，不在本地持久化，也不读服务端回写。
 - HTTP 状态与 JSON 信封不进入端口；错误码闭集：`unsupported_protocol`、`unauthorized`、`task_not_found`、`run_not_found`、`package_not_found`、`session_log_missing`、`invalid_state`、`invalid_archive`、`payload_too_large`、`unreachable`、`timeout`、`protocol_error`。
 - 二进制上传必须带 `Content-Length`；`bytes`/`sha256` 一律指压缩后内容。
@@ -69,7 +69,7 @@ updated: 2026-11-12
 |---|---|---|
 | 传输 | 头、错误码、超时、重试 | `tests/components/gateway/transport.test.ts` |
 | 身份 | 五端点 `X-Client-Id`/地址头、Bearer 共存 | `tests/components/gateway/transport.test.ts`、`tests/scenarios/v3-serve.test.ts` |
-| poll | 请求形状、stop/cancelInstances | `tests/components/gateway/gateway.test.ts` |
+| poll | 请求形状、stop/cancelInstances、能力头（run-inputs + extraCapabilities） | `tests/components/gateway/gateway.test.ts` |
 | result | 首份/重复/404 | 同上 |
 | package | 200/304/404 | 同上 |
 | 端到端 | poll 循环、并发、取消、finished | `tests/scenarios/v2-serve.test.ts` |

@@ -30,6 +30,7 @@ async function fixture(
     sessionLogLimit?: number;
     token?: string | null;
     clientId?: string;
+    observability?: string;
     runInputs?: { inputId: string; name: string; bytes: Uint8Array }[];
   } = {},
 ) {
@@ -42,7 +43,7 @@ async function fixture(
   if (options.sessionLogLimit !== undefined) stub.setSessionLogLimit(options.sessionLogLimit);
   await writeFile(
     join(runDir, ".config"),
-    `[acp]\ndsh_home = "${join(runDir, "dsh-home")}"\npermission = "allow"\n[state]\nroot = "${join(runDir, "state")}"\n[logging]\nlevel = "error"\n[capacity]\nmax_concurrent = 2\n[scheduler]\nurl = "${stub.url}"\n${token === null ? "" : `token = "${token}"\n`}${options.clientId === undefined ? "" : `client_id = "${options.clientId}"\n`}`,
+    `[acp]\ndsh_home = "${join(runDir, "dsh-home")}"\npermission = "allow"\n[state]\nroot = "${join(runDir, "state")}"\n[logging]\nlevel = "error"\n[capacity]\nmax_concurrent = 2\n[scheduler]\nurl = "${stub.url}"\n${token === null ? "" : `token = "${token}"\n`}${options.clientId === undefined ? "" : `client_id = "${options.clientId}"\n`}${options.observability ?? ""}`,
   );
   const item = task("01930000-0000-7000-8000-000000000811", "NODE-V3", container);
   if (options.runInputs !== undefined) {
@@ -155,6 +156,18 @@ describe("v3 serve：task-space / 日志 / 归档", () => {
     expect((await stat(file)).mode & 0o777).toBe(0o400);
     const poll = stub.requests.find((request) => request.path.endsWith("/poll"));
     expect(poll?.headers["x-executor-capabilities"]).toBe("run-inputs");
+    stub.setStop(true);
+    expect(await child.exited).toBe(0);
+    stub.server.stop(true);
+  }, 40_000);
+
+  test("工作区文件面开启且 HTTP 启动后，poll 能力头追加 workspace-files", async () => {
+    const { stub, child } = await fixture({
+      observability: "[observability.http]\nport = 0\nworkspace_files_enabled = true\n",
+    });
+    await waitFor(() => stub.results().length >= 1);
+    const poll = stub.requests.find((request) => request.path.endsWith("/poll"));
+    expect(poll?.headers["x-executor-capabilities"]).toBe("run-inputs,workspace-files");
     stub.setStop(true);
     expect(await child.exited).toBe(0);
     stub.server.stop(true);

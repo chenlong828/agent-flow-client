@@ -61,6 +61,19 @@ describe("poll", () => {
     await stub.close();
   });
 
+  test("extraCapabilities 追加能力 token 且去重", async () => {
+    const stub = new StubScheduler({ token: "t" });
+    const transport = new HttpTransport({ baseUrl: stub.url, token: "t" });
+    const gateway = new HttpScheduler({
+      transport,
+      extraCapabilities: ["workspace-files", "workspace-files"],
+      retry: { baseMs: 1, sleep: async () => undefined },
+    });
+    await gateway.poll(emptyPoll);
+    expect(stub.requests[0]?.headers["x-executor-capabilities"]).toBe("run-inputs,workspace-files");
+    await stub.close();
+  });
+
   test("解析任务、stop、cancelInstances、nextPollAfterMs", async () => {
     const { stub, gateway } = setup();
     stub.enqueueTask(task());

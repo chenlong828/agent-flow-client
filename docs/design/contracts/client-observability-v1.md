@@ -2,16 +2,17 @@
 layer: design
 module: execution-plane
 status: current
-updated: 2026-11-17
+updated: 2026-12-19
 contract: client-observability-v1
-version: 2026-11-18.1
+version: 2026-12-19.1
 ---
 
 # client-observability-v1：client 只读观测面
 
 > 依据：上游 [`2026-11-17-client-observability`](../../../../agent-flow-orchaster/docs/works/2026-11-17-client-observability/proposal.md)（用户确认）+ 2026-11-17 三项决策（恢复 attempt 端点 / preview 事件 / O-05+O-11）。
 > 本文件是现行契约（2026-11-17 P1 确认后回填）。
-> 只读、全部 `GET`；基础路径 `/api/v1/observability`；JSON UTF-8、camelCase、ISO-8601 UTC。
+> 本契约的 `O-01`–`O-11` 只读、全部 `GET`；基础路径 `/api/v1/observability`；JSON UTF-8、camelCase、ISO-8601 UTC。
+> 同一 HTTP 服务另挂工作区文件面 `W-01`–`W-03`（含 POST 建一级目录），属于独立契约 [`client-workspace-files-v1`](client-workspace-files-v1.md)，不改变本契约的只读承诺。
 
 ## 1. 端点总表
 
@@ -28,6 +29,8 @@ version: 2026-11-18.1
 | `O-09` | `GET /runs/{runId}/files` | 运行文件列表 |
 | `O-10` | `GET /runs/{runId}/files/content` | 运行文件内容 |
 | `O-11` | `GET /sessions/{sessionId}/events/stream` | **运行中富 ACP 事件 SSE** |
+
+> 工作区文件面 `W-01`–`W-03` 共用本服务的 base/鉴权，但属于独立契约 [`client-workspace-files-v1`](client-workspace-files-v1.md)；本表只列观测面端点。
 
 ## 2. 对象与身份
 
@@ -55,6 +58,7 @@ version: 2026-11-18.1
   "registeredRuns": 12,
   "filesEnabled": true,
   "richStreamEnabled": true,
+  "workspaceFilesEnabled": true,
   "authRequired": false
 }
 ```
@@ -279,15 +283,19 @@ token = ""
 max_streams = 20
 raw_enabled = true
 rich_stream_enabled = true
+workspace_files_enabled = false
 ```
 
 - 非 loopback 必须 token；token 空时回退 `[scheduler].token`；否则拒绝启动。
 - `required=false`：bind 失败降级；`required=true` 退出 4。
+- `workspace_files_enabled=true` 时要求 `enabled=true`，否则配置加载失败（`config_invalid`/退出 2）；开启后 `W-01`–`W-03` 与 `workspace-files` 能力声明见 [`client-workspace-files-v1`](client-workspace-files-v1.md)。
 - `X-Observability-Url` 头只报 URL；静态配置优先；适配器做 SSRF。
 
 ## 14. 错误码
 
 沿用 `400 validation_error` / `400 path_escape` / `401 unauthorized` / `403 raw_disabled` / `403 file_permission_denied` / `404 attempt_not_found` / `404 session_not_found` / `404 run_not_found` / `404 file_not_found` / `409 archive_not_ready` / `410 observation_gone` / `410 run_gone` / `413 payload_too_large` / `415 unsupported_file` / `429 rate_limited` / `500 unsupported_layout` / `503 service_unavailable`。
+
+> 工作区文件面另有 `workspace_files_disabled`、`parent_not_found`、`path_exists` 等错误码，见 [`client-workspace-files-v1`](client-workspace-files-v1.md) §5；观测面端点不新增错误码。
 
 ## 15. 存储与所有权
 
