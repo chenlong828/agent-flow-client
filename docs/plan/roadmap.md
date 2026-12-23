@@ -2,7 +2,7 @@
 layer: plan
 module: global
 status: current
-updated: 2026-12-19
+updated: 2026-12-23
 ---
 
 # 路线图
@@ -15,6 +15,7 @@ updated: 2026-12-19
 - 当前目标：S3 安全与交付；真实调度器联调等到调度器侧有实现。
 - 结果信号已落地（2026-11-18）：新增 L0 `CMP-signal` + `SignalPort`，`TaskResult.signals` 随 `P-02` 回传；契约加法 `C-13`/`C-14`；实现工序见 [`2026-11-18-mcp-signal-impl/`](../works/2026-11-18-mcp-signal-impl/brief.md)，待调度面对接验证（`T-RVM-08`）。
 - 工作区文件面已落地（2026-12-19）：新增 L0 `CMP-workspace-files`，`CMP-observer` 提供 `W-01`–`W-03`；`[observability.http].workspace_files_enabled` 默认关闭，开启且 HTTP 启动成功后 poll 追加 `workspace-files` 能力。契约见 [`client-workspace-files-v1`](../design/contracts/client-workspace-files-v1.md)，工序见 [`2026-12-19-workspace-files/`](../works/2026-12-19-workspace-files/result.md)；编排侧已于 2026-12-19 收敛（默认 JSON 响应上限 8 MiB，提交 `db0a26b`），本机 dev client 已显式开启并经 health/API-66 验证（`OQ-029` 已关闭）。
+- 图片原始字节读取已落地（2026-12-23）：`O-12`/`W-04` 与 poll 能力 `file-preview-images`；共享 `src/components/shared/image.ts`；契约见 [`client-observability-v1`](../design/contracts/client-observability-v1.md) §11.1、[`client-workspace-files-v1`](../design/contracts/client-workspace-files-v1.md) §3.4，工序见 [`2026-12-23-image-preview/`](../works/2026-12-23-image-preview/result.md)；编排侧 `API-69`/`API-70` 与 UI 接入待后续。
 - 已完成 DSH ACP 对接预研并归档：启动方式、协议序列、权限/取消/关闭边界与本机版本基线，见 `docs/history/works/2026-11-03-dsh-acp-preflight/result.md`。
 - 已完成 S0 P0 阻断项验证（12 项 11 通过）：技能根/格式、写入时机、每节点替换、根隔离、脚本权限、并发、项目根均成立；崩溃遗留孤儿进程（S0-11）未通过，见 `docs/works/2026-11-03-s0-acp-verification/result.md`。
 - 已完成 ACP 会话记录与跨 profile 可见性调研：session 记录按 `DSH_HOME` 归属、不按 profile；共用 home 会被 web/desktop 的 `session/list` 读取，首次初始化还会被 workspace bootstrap 采纳；专用 home 才能满足「desktop/web 看不到」，见 `docs/works/2026-11-03-acp-session-records/result.md`。
@@ -43,7 +44,7 @@ updated: 2026-12-19
 
 ## 下一步工作计划
 
-> 当前活跃工序：`docs/works/2026-11-12-contract-v3-handoff/`（执行面契约 v3 交接与实现，P1）；`docs/works/2026-11-10-execution-semantics-proposal/`（执行容错语义提议，待调度层评审）；`docs/works/2026-11-06-observability-http/`（观测面 v1 已实现，O-01–O-11；待归档，UI 接入见交接）；`docs/works/2026-11-18-session-text/`（会话思考与消息全文读取契约设计，P2，待确认）；`docs/works/2026-12-19-workspace-files/`（client 工作区文件面已实现；编排侧已收敛；本机 dev 已开启，P1）；S0/S1/S2（A 方案内）/M1 已归档。
+> 当前活跃工序：`docs/works/2026-11-12-contract-v3-handoff/`（执行面契约 v3 交接与实现，P1）；`docs/works/2026-11-10-execution-semantics-proposal/`（执行容错语义提议，待调度层评审）；`docs/works/2026-11-06-observability-http/`（观测面 v1 已实现，O-01–O-11；待归档，UI 接入见交接）；`docs/works/2026-11-18-session-text/`（会话思考与消息全文读取契约设计，P2，待确认）；`docs/works/2026-12-19-workspace-files/`（client 工作区文件面已实现；编排侧已收敛；本机 dev 已开启，P1）；`docs/works/2026-12-23-image-preview/`（client 图片原始字节 O-12/W-04 已实现，P2；编排侧 API-69/API-70 与 UI 接入待后续）；S0/S1/S2（A 方案内）/M1 已归档。
 
 ### 批次 1：S0 本地执行闭环（已完成，2026-11-08）
 

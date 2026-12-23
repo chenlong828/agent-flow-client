@@ -2,7 +2,7 @@
 layer: design
 module: execution-plane
 status: current
-updated: 2026-12-19
+updated: 2026-12-23
 contract: executor-http-v3
 protocolVersion: 3
 supersedes: executor-http-v2
@@ -12,7 +12,7 @@ supersedes: executor-http-v2
 
 > 本文件是调度器仓库权威文件的同步副本：`agent-flow-orchaster/docs/design/contracts/executor-http-v3.md`（交接快照见 `docs/works/2026-11-12-contract-v3-handoff/`）；冲突时以调度器侧为准。
 > 状态：**现行契约**。`P-01`–`P-03` 已实现（2026-11-11）；`P-04`/`P-05`、`taskSpacePath`、归档电平字段随运行编排实现（`T-RUN-06`）。相对 v2 的差异见 §11。
-> 修订：2026-11-12 按 client 评审（`docs/works/2026-11-12-contract-v3-handoff/review.md`）修订 `B-01`–`B-04`、`D-01`–`D-09`；见 §11.4。2026-11-15 修订 `workspacePath` 前置条件，允许根自身是 git 仓库/超项目；见 §11.5。2026-11-19 增 `TaskRequest.confirmation`（review 应急确认）；见 §11.7。2026-12-19 增可选能力 `workspace-files`；见 §11.9。
+> 修订：2026-11-12 按 client 评审（`docs/works/2026-11-12-contract-v3-handoff/review.md`）修订 `B-01`–`B-04`、`D-01`–`D-09`；见 §11.4。2026-11-15 修订 `workspacePath` 前置条件，允许根自身是 git 仓库/超项目；见 §11.5。2026-11-19 增 `TaskRequest.confirmation`（review 应急确认）；见 §11.7。2026-12-19 增可选能力 `workspace-files`；见 §11.9。2026-12-23 增可选能力 `file-preview-images`；见 §11.10。
 > v2 已由本版取代并归档：`docs/history/works/2026-11-12-contract-v3-handoff/executor-http-v2.md`，不再作为设计依据。v2 → v3 是开发期版本替换，不设兼容窗口、不保留双版本并行期。
 
 **端点**：`poll`（取任务 + 上报在跑状态 + 收停止/取消 + 收归档指令）、`result`（交结果）、`skill-packages`（取制品）、`session-log`（上传会话日志）、`run archive`（上传运行归档）。
@@ -87,7 +87,7 @@ v3 在此之上加两件事：**执行前有 task-space**（工作区内按 run 
 - 鉴权：`Authorization: Bearer <token>`；token 绑定 `clientId`，不进 URL、日志、结果。
 - **开发期身份旁路**（服务端 `EXECUTOR_AUTH=off`，2026-11-12 追加）：client 可改带 `X-Client-Id: <1–64 个非空白字符>` 声明身份，可选 `X-Client-Address: <1–200 字符>` 声明接入地址；服务端以此放行并自动登记节点。能命中的 Bearer 优先，两者都没有仍返回 `401 unauthorized`。该头只在开发期生效，`EXECUTOR_AUTH=on` 时被忽略；生产部署必须关掉旁路并改用 Bearer（[`2026-11-12-executor-auth-dev-bypass.md`](../../../../agent-flow-orchaster/docs/history/decisions/2026-11-12-executor-auth-dev-bypass.md)）。
 - **观测面地址自报**（2026-11-17 追加）：client 可在 poll 请求带 `X-Observability-Url: <http(s) URL，≤2048 字符>`；服务端只登记到内存目录，不改变派发。该头可选，旧服务端忽略。
-- **能力声明**（2026-11-19 追加；2026-12-19 增 `workspace-files`）：client 在 poll 请求带 `X-Executor-Capabilities: <逗号分隔 token>`（token 规则 `[a-z0-9-]+`，≤200 字符）；`run-inputs` 表示可接收带初始资料的 run；`workspace-files` 表示可提供工作区文件面（`W-01`–`W-03`，契约见 `client-workspace-files-v1`），仅当观测面 HTTP 启动成功且 `[observability.http].workspace_files_enabled=true` 时声明。服务端只读 poll；未知 token 忽略；旧 client 不发、旧服务端忽略。
+- **能力声明**（2026-11-19 追加；2026-12-19 增 `workspace-files`；2026-12-23 增 `file-preview-images`）：client 在 poll 请求带 `X-Executor-Capabilities: <逗号分隔 token>`（token 规则 `[a-z0-9-]+`，≤200 字符）；`run-inputs` 表示可接收带初始资料的 run；`workspace-files` 表示可提供工作区文件面（`W-01`–`W-04`，契约见 `client-workspace-files-v1`），仅当观测面 HTTP 启动成功且 `[observability.http].workspace_files_enabled=true` 时声明；`file-preview-images` 表示已实现图片原始字节读取（`O-12`/`W-04`，契约见 `client-observability-v1`/`client-workspace-files-v1`），只要观测面 HTTP 启动成功就声明，与 `workspace_files_enabled` 无关，`W-04` 仍受该开关约束。服务端只读 poll；未知 token 忽略；旧 client 不发、旧服务端忽略。
 - 版本：请求头 `X-Executor-Protocol: 3`；不匹配返回 `400 unsupported_protocol`，client 停止并退出。
 - 时间：ISO-8601 UTC。**不使用 `serverTime` 做租约计算**（没有租约），时间字段只用于审计。
 - 可选请求头 `X-Request-Id`，服务端回显并在错误信封里返回。
@@ -619,6 +619,7 @@ type ArchiveAck = {
 | `C-18` | poll 带 `X-Executor-Capabilities: run-inputs`；只有该头被服务端记录后，run 才可能带初始资料下发 |
 | `C-19` | 带 `runId` 的任务在 `ensureTaskSpace` 之后、建 session 之前拉取 `EXE-06/07`：逐张下载、校验 `sizeBytes`+`sha256`、原子写入 `<task-space>/inputs/<name>`（只读 0400）；已存在且大小相同的文件跳过。列表 404（旧服务端）或无 `runId` 视为无初始资料；下载/校验/路径失败让任务 `failed`（`asset`），不建 session |
 | `C-20` | 观测面 HTTP 启动成功且 `[observability.http].workspace_files_enabled=true` 时，poll 的 `X-Executor-Capabilities` 追加 `workspace-files`；未启用或 HTTP 未启动时不声明；不影响任务执行承诺 |
+| `C-21` | 观测面 HTTP 启动成功时，poll 的 `X-Executor-Capabilities` 追加 `file-preview-images`（与 `workspace_files_enabled` 无关）；实现 `O-12`/`W-04` 图片原始字节读取，`W-04` 仍受 `workspace_files_enabled` 约束；不影响任务执行承诺 |
 
 ## 8 失败与恢复矩阵
 
@@ -778,6 +779,13 @@ type ArchiveAck = {
 |---|---|
 | `K-01` | poll 能力头可追加 `workspace-files`：仅当观测面 HTTP 启动成功且 `[observability.http].workspace_files_enabled=true`；不升协议版本 |
 | `K-02` | 工作区文件面端点、配置与错误码见 [`client-workspace-files-v1`](client-workspace-files-v1.md)；本契约不新增执行面端点 |
+
+### 11.10 2026-12-23 修订（图片原始字节能力声明）
+
+| 编号 | 修订 |
+|---|---|
+| `K-03` | poll 能力头可追加 `file-preview-images`：只要观测面 HTTP 启动成功就声明，与 `workspace_files_enabled` 无关；表示 client 已实现 `O-12`/`W-04` 图片原始字节读取；不升协议版本 |
+| `K-04` | 图片端点、共享图片规则与错误 `details` 见 [`client-observability-v1`](client-observability-v1.md) §11.1 与 [`client-workspace-files-v1`](client-workspace-files-v1.md) §3.4；本契约不新增执行面端点 |
 
 ## 12 待定与已接受风险
 

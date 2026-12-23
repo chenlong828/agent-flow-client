@@ -1,4 +1,5 @@
 import type { TaskResult } from "../executor/types.ts";
+import type { PreviewImageFile } from "../shared/image.ts";
 import type {
   AttemptStatus,
   AttemptSummary,
@@ -69,6 +70,7 @@ export type WorkspaceFileContent = {
 export interface WorkspaceFilesPort {
   listDirectory(input: { path?: string }): Promise<WorkspaceFileListing>;
   readFile(input: { path: string }): Promise<WorkspaceFileContent>;
+  readImage(input: { path: string }): Promise<PreviewImageFile>;
   createDirectory(input: { path: string }): Promise<{ path: string }>;
 }
 
@@ -141,6 +143,7 @@ export interface RunFilePort {
     binary: boolean;
     truncated: boolean;
   }>;
+  readImage(input: { root: RunFileRoot; rootPath: string; path: string }): Promise<PreviewImageFile>;
 }
 
 export interface SessionArchivePort {

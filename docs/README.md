@@ -18,8 +18,8 @@ docs/
 │   ├── architecture.md                     ← 系统层：组件、依赖、契约、主流程
 │   ├── contracts/
 │   │   ├── executor-http-v3.md             ← 调度器执行面契约 v3（五端点、task-space、日志、归档）
-│   │   ├── client-observability-v1.md      ← client 只读观测面 v1（O-01–O-11）
-│   │   └── client-workspace-files-v1.md    ← client 工作区文件面（W-01–W-03）
+│   │   ├── client-observability-v1.md      ← client 只读观测面 v1（O-01–O-12，含图片原始字节）
+│   │   └── client-workspace-files-v1.md    ← client 工作区文件面（W-01–W-04，含图片原始字节）
 │   ├── test-matrix.md                      ← SCN UC → 测试文件映射
 │   ├── components/                         ← 组件规格（12 份）
 │   │   ├── CMP-cli/spec.md
@@ -98,11 +98,16 @@ docs/
 │   │   ├── review.md
 │   │   ├── result.md
 │   │   └── probe/                          ← read_image 真实探针与证据
-│   └── 2026-12-19-workspace-files/         ← client 工作区文件面（P1，已实现；编排侧已收敛；本机 dev 已开启）
+│   ├── 2026-12-19-workspace-files/         ← client 工作区文件面（P1，已实现；编排侧已收敛；本机 dev 已开启）
+│   │   ├── brief.md
+│   │   ├── review.md
+│   │   ├── result.md
+│   │   └── contract-diff.md                ← 给编排侧的收敛项与验证清单
+│   └── 2026-12-23-image-preview/           ← client 图片原始字节读取 O-12/W-04（P2，已实现）
 │       ├── brief.md
+│       ├── design.md
 │       ├── review.md
-│       ├── result.md
-│       └── contract-diff.md                ← 给编排侧的收敛项与验证清单
+│       └── result.md
 └── history/                                ← 记忆：怎么走到这里的
     ├── works/                              ← 已归档工序（frozen）
     │   ├── 2026-11-10-execution-semantics-proposal/ ← 执行容错语义提议（已被 v2 取代）

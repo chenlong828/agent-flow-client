@@ -4,6 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WorkspaceFilesError } from "../../../src/components/workspace-files/errors.ts";
 import { AbsoluteWorkspaceFiles } from "../../../src/components/workspace-files/files.ts";
+import { MAX_PREVIEW_IMAGE_BYTES, type PreviewImageMediaType } from "../../../src/components/shared/image.ts";
+
+const IMAGE_FIXTURES = join(import.meta.dir, "../../fixtures/image-preview");
 
 const MAX_CONTENT_BYTES = 1048576;
 const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
@@ -183,6 +186,74 @@ describe("工作区文件面：读文本", () => {
     expect(loop.status).toBe(404);
     const missing = await rejectionOf(files.readFile({ path: join(root, "missing.txt") }));
     expect(missing.status).toBe(404);
+  });
+});
+
+async function fixtureBytes(name: string): Promise<Uint8Array<ArrayBuffer>> {
+  return new Uint8Array(await Bun.file(join(IMAGE_FIXTURES, name)).arrayBuffer());
+}
+
+describe("工作区文件面：读图片", () => {
+  test("TC-IMG-004 六种图片、魔数伪装与符号链接", async () => {
+    const root = await tempRoot();
+    const files = new AbsoluteWorkspaceFiles();
+    const expected: [string, PreviewImageMediaType][] = [
+      ["pixel.png", "image/png"],
+      ["pixel.jpg", "image/jpeg"],
+      ["pixel.gif", "image/gif"],
+      ["pixel.webp", "image/webp"],
+      ["pixel.bmp", "image/bmp"],
+      ["pixel.avif", "image/avif"],
+    ];
+    for (const [name, mediaType] of expected) {
+      const bytes = await fixtureBytes(name);
+      await writeFile(join(root, name), bytes);
+      const result = await files.readImage({ path: join(root, name) });
+      expect(result.mediaType).toBe(mediaType);
+      expect(new Uint8Array(result.bytes)).toEqual(bytes);
+    }
+
+    await writeFile(join(root, "not-image.png"), await fixtureBytes("not-image.png"));
+    const wrong = await rejectionOf(files.readImage({ path: join(root, "not-image.png") }));
+    expect(wrong.status).toBe(415);
+    expect(wrong.code).toBe("unsupported_file");
+    expect(wrong.details).toEqual({ reason: "unsupported_image_format" });
+
+    await mkdir(join(root, "dir"));
+    const directory = await rejectionOf(files.readImage({ path: join(root, "dir") }));
+    expect(directory.status).toBe(415);
+    expect(directory.code).toBe("unsupported_file");
+    expect(directory.details).toBeUndefined();
+
+    await symlink(join(root, "pixel.png"), join(root, "link.png"));
+    const linked = await files.readImage({ path: join(root, "link.png") });
+    expect(linked.mediaType).toBe("image/png");
+
+    await symlink("missing.png", join(root, "broken.png"));
+    const broken = await rejectionOf(files.readImage({ path: join(root, "broken.png") }));
+    expect(broken.status).toBe(404);
+    expect(broken.code).toBe("file_not_found");
+
+    const missing = await rejectionOf(files.readImage({ path: join(root, "missing.png") }));
+    expect(missing.status).toBe(404);
+    expect(missing.code).toBe("file_not_found");
+  });
+
+  test("TC-IMG-005 恰好 8 MiB 通过，超过 1 字节返回 413", async () => {
+    const root = await tempRoot();
+    const files = new AbsoluteWorkspaceFiles();
+    const base = await fixtureBytes("pixel.png");
+    const exact = Buffer.concat([base, Buffer.alloc(MAX_PREVIEW_IMAGE_BYTES - base.length)]);
+    await writeFile(join(root, "exact.png"), exact);
+    const result = await files.readImage({ path: join(root, "exact.png") });
+    expect(result.mediaType).toBe("image/png");
+    expect(result.bytes.byteLength).toBe(MAX_PREVIEW_IMAGE_BYTES);
+
+    await writeFile(join(root, "oversize.png"), Buffer.concat([exact, Buffer.from([0])]));
+    const tooLarge = await rejectionOf(files.readImage({ path: join(root, "oversize.png") }));
+    expect(tooLarge.status).toBe(413);
+    expect(tooLarge.code).toBe("payload_too_large");
+    expect(tooLarge.details).toEqual({ limit: "preview_image_bytes", maxBytes: MAX_PREVIEW_IMAGE_BYTES });
   });
 });
 

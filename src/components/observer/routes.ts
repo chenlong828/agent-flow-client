@@ -2,7 +2,7 @@ import type { AttemptStatus, AttemptSummary, ObservationEvent, SessionSummary } 
 import { OBSERVABILITY_VERSION } from "./types.ts";
 import type { ObserverDeps, RunFileRoot } from "./http-types.ts";
 import { ObserverError } from "./http-types.ts";
-import { json } from "./http.ts";
+import { binary, json } from "./http.ts";
 import { attemptStats } from "./attempt-query.ts";
 import { join } from "node:path";
 
@@ -160,6 +160,18 @@ export async function runFileContent(deps: ObserverDeps, runId: string, url: URL
   if (path === null || path === "") throw new ObserverError(400, "validation_error", "path 必填");
   const result = await deps.files.read({ root, rootPath: root === "task-space" ? run.taskSpacePath : run.workspacePath, path, maxBytes: 1048576 });
   return { runId, root, path, ...result, fetchedAt: new Date().toISOString() };
+}
+
+export async function runFileRaw(deps: ObserverDeps, runId: string, url: URL): Promise<Response> {
+  const run = await deps.runs.get(runId);
+  if (run === null) throw new ObserverError(404, "run_not_found", `run 不存在：${runId}`);
+  if (run.goneAt !== undefined) throw new ObserverError(410, "run_gone", "run 已按保留策略清理");
+  const root = parseRoot(url.searchParams.get("root"));
+  const path = url.searchParams.get("path");
+  if (path === null || path === "") throw new ObserverError(400, "validation_error", "path 必填");
+  const rootPath = root === "task-space" ? run.taskSpacePath : run.workspacePath;
+  const image = await deps.files.readImage({ root, rootPath, path });
+  return binary(image.bytes, image.mediaType);
 }
 
 function parseRoot(value: string | null): RunFileRoot {

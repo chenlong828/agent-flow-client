@@ -3,7 +3,7 @@ layer: design
 module: execution-plane
 component: CMP-cli
 status: active
-updated: 2026-12-19
+updated: 2026-12-23
 ---
 
 # CMP-cli 组件规格
@@ -281,6 +281,11 @@ config → observability → store → workspace → assets → runtime → gate
 - `[observability.http]` 增 `workspace_files_enabled`（默认 false）；为 true 时要求 `enabled=true`，否则配置加载失败（`config_invalid`/退出 2）。
 - `observer-setup` 在开关开启时创建并注入 `CMP-workspace-files`；`serve-compose` 仅在开关开启且观测 HTTP 启动成功后把 `workspace-files` 追加到 poll 能力头。
 - 能力门 helper `pollExtraCapabilities` 有单元测试；真实 `serve` 的 poll 能力头有场景测试。
+
+## 图片预览（2026-12-23）
+
+- 不新增配置键；`serve-compose` 在观测 HTTP 启动成功后把 `file-preview-images` 追加到 poll 能力头，与 `workspace_files_enabled` 无关；`workspace-files` 仍按原开关声明。
+- `pollExtraCapabilities` 返回 `workspace-files`（开关开启时）与 `file-preview-images`（HTTP 启动时）；单元测试 `TC-IMG-110`/`TC-WSF-110` 与真实 `serve` 场景覆盖。
 
 ## 附：联调可观测性（2026-11-18）
 

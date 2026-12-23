@@ -2,17 +2,17 @@
 layer: design
 module: execution-plane
 status: current
-updated: 2026-12-19
+updated: 2026-12-23
 contract: client-observability-v1
-version: 2026-12-19.1
+version: 2026-12-23.1
 ---
 
 # client-observability-v1：client 只读观测面
 
-> 依据：上游 [`2026-11-17-client-observability`](../../../../agent-flow-orchaster/docs/works/2026-11-17-client-observability/proposal.md)（用户确认）+ 2026-11-17 三项决策（恢复 attempt 端点 / preview 事件 / O-05+O-11）。
+> 依据：上游 [`2026-11-17-client-observability`](../../../../agent-flow-orchaster/docs/works/2026-11-17-client-observability/proposal.md)（用户确认）+ 2026-11-17 三项决策（恢复 attempt 端点 / preview 事件 / O-05+O-11）；2026-12-23 增 `O-12`（图片原始字节）。
 > 本文件是现行契约（2026-11-17 P1 确认后回填）。
-> 本契约的 `O-01`–`O-11` 只读、全部 `GET`；基础路径 `/api/v1/observability`；JSON UTF-8、camelCase、ISO-8601 UTC。
-> 同一 HTTP 服务另挂工作区文件面 `W-01`–`W-03`（含 POST 建一级目录），属于独立契约 [`client-workspace-files-v1`](client-workspace-files-v1.md)，不改变本契约的只读承诺。
+> 本契约的 `O-01`–`O-12` 只读、全部 `GET`；基础路径 `/api/v1/observability`；JSON UTF-8、camelCase、ISO-8601 UTC（`O-12` 成功体为原始图片字节）。
+> 同一 HTTP 服务另挂工作区文件面 `W-01`–`W-04`（含 POST 建一级目录），属于独立契约 [`client-workspace-files-v1`](client-workspace-files-v1.md)，不改变本契约的只读承诺。
 
 ## 1. 端点总表
 
@@ -29,8 +29,9 @@ version: 2026-12-19.1
 | `O-09` | `GET /runs/{runId}/files` | 运行文件列表 |
 | `O-10` | `GET /runs/{runId}/files/content` | 运行文件内容 |
 | `O-11` | `GET /sessions/{sessionId}/events/stream` | **运行中富 ACP 事件 SSE** |
+| `O-12` | `GET /runs/{runId}/files/raw` | 运行文件图片原始字节（图片预览） |
 
-> 工作区文件面 `W-01`–`W-03` 共用本服务的 base/鉴权，但属于独立契约 [`client-workspace-files-v1`](client-workspace-files-v1.md)；本表只列观测面端点。
+> 工作区文件面 `W-01`–`W-04` 共用本服务的 base/鉴权，但属于独立契约 [`client-workspace-files-v1`](client-workspace-files-v1.md)；本表只列观测面端点。
 
 ## 2. 对象与身份
 
@@ -216,6 +217,18 @@ data: {"status":"completed","finishedAt":"…"}
 - 超过 2000 条时返回的是 `limit+1` 扫描子集，`truncated=true`；该子集不保证全局排序（性能优先）。
 - 鉴权：token 非空要求 Bearer；token 为空仅允许 loopback；v1 不提供独立 auth 开关（与执行面 token 语义一致）。
 
+### 11.1 `O-12` 运行文件图片原始字节（2026-12-23）
+
+查询：`root`（`task-space|workspace`，缺省 `task-space`）、`path`（必填、相对 POSIX）。
+
+- 路径语义与 `O-10` 一致：run 根内相对路径；`..`/绝对路径/反斜杠/NUL/非法段 → `400`；解析后越出 run 根 → `400 path_escape`；目标为符号链接、目录、设备、FIFO 等非普通文件 → `415 unsupported_file`（符号链接按运行文件面现状一律拒绝）。
+- run 不存在 `404 run_not_found`；已清理 `410 run_gone`；缺失或空 `path` → `400 validation_error`；`root` 非法 → `400 validation_error`。
+- 成功 `200`：响应体是图片原始字节；`content-type` 由实际字节魔数判定，仅 `image/png`、`image/jpeg`、`image/gif`、`image/webp`、`image/bmp`、`image/avif`；带 `content-length`（普通文件大小）、`cache-control: no-store`、`x-content-type-options: nosniff`；不返回 `range`/`etag`/`accept-ranges`/`content-disposition`。
+- 魔数规则：PNG 8 字节签名；JPEG `FF D8 FF`；GIF `GIF87a`/`GIF89a`；WebP `RIFF....WEBP`；BMP `BM` + 合法 DIB 头；AVIF 首个 `ftyp` box 的 major 或 compatible brand 含 `avif`/`avis`。
+- 上限 `8,388,608` 字节；恰好通过；超过 `413 payload_too_large`，`details={limit:"preview_image_bytes",maxBytes:8388608}`。魔数不符 `415 unsupported_file`，`details={reason:"unsupported_image_format"}`；非普通文件 `415` 不带 `details`。尺寸判定先于读取与魔数判定。
+- 读取结果不写日志、不落盘、不转成 JSON/base64；鉴权/base/错误信封与观测面其余端点一致（错误信封可选 `details`）。
+- 能力：新增 poll token `file-preview-images`，观测 HTTP 启动成功即声明，与 `workspace_files_enabled` 无关；声明口径见 [`client-workspace-files-v1`](client-workspace-files-v1.md) §2。
+
 ## 12. `O-11` session 富事件 SSE（新增）
 
 `Accept: text/event-stream`；可选 `Last-Event-ID`；仅运行中/内存快照。
@@ -288,12 +301,15 @@ workspace_files_enabled = false
 
 - 非 loopback 必须 token；token 空时回退 `[scheduler].token`；否则拒绝启动。
 - `required=false`：bind 失败降级；`required=true` 退出 4。
-- `workspace_files_enabled=true` 时要求 `enabled=true`，否则配置加载失败（`config_invalid`/退出 2）；开启后 `W-01`–`W-03` 与 `workspace-files` 能力声明见 [`client-workspace-files-v1`](client-workspace-files-v1.md)。
+- `workspace_files_enabled=true` 时要求 `enabled=true`，否则配置加载失败（`config_invalid`/退出 2）；开启后 `W-01`–`W-04` 与 `workspace-files` 能力声明见 [`client-workspace-files-v1`](client-workspace-files-v1.md)。
+- 图片预览不新增配置键：观测 HTTP 启动成功即声明 `file-preview-images`；`W-04` 仍受 `workspace_files_enabled` 约束。
 - `X-Observability-Url` 头只报 URL；静态配置优先；适配器做 SSRF。
 
 ## 14. 错误码
 
 沿用 `400 validation_error` / `400 path_escape` / `401 unauthorized` / `403 raw_disabled` / `403 file_permission_denied` / `404 attempt_not_found` / `404 session_not_found` / `404 run_not_found` / `404 file_not_found` / `409 archive_not_ready` / `410 observation_gone` / `410 run_gone` / `413 payload_too_large` / `415 unsupported_file` / `429 rate_limited` / `500 unsupported_layout` / `503 service_unavailable`。
+
+错误信封不新增错误码；`O-12` 的图片超限 `413` 带 `details={limit:"preview_image_bytes",maxBytes:8388608}`，魔数不符 `415` 带 `details={reason:"unsupported_image_format"}`。`details` 为可选字段，既有错误不强制携带。
 
 > 工作区文件面另有 `workspace_files_disabled`、`parent_not_found`、`path_exists` 等错误码，见 [`client-workspace-files-v1`](client-workspace-files-v1.md) §5；观测面端点不新增错误码。
 
@@ -314,11 +330,12 @@ workspace_files_enabled = false
 
 ## 16. 验收
 
-- O-01–O-11 正常/错误/404/410/415/429；
+- O-01–O-12 正常/错误/404/410/415/429；
 - attempt 生成/重派/session 关联/runId；
 - O-04/O-05/O-07 preview 不含 prompt/tool I/O；thought/message 正文按 16 KiB 上限返回；
 - O-11 富事件顺序/上限/snapshot/Last-Event-ID/慢消费者/结束；
 - O-09/O-10 路径/截断/二进制/符号链接；
+- O-12 六种图片魔数/8 MiB 上限（含恰好与超 1 字节）/415 与 413 `details`/路径越界/符号链接/缺失/`run_gone`；
 - run 注册表 upsert/重建/保留；
 - 鉴权/绑定/降级/SSRF；
 - 观测不阻塞 poll/任务。
