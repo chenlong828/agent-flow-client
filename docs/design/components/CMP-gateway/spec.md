@@ -3,7 +3,7 @@ layer: design
 module: execution-plane
 component: CMP-gateway
 status: active
-updated: 2026-12-19
+updated: 2026-12-23
 ---
 
 # CMP-gateway 组件规格（v3）
@@ -32,7 +32,7 @@ updated: 2026-12-19
 | `downloadRunInput(ref)` | `GET {ref.downloadPath}`（`getBytes`，120s，5xx/网络退避）；路径必须匹配 `/runs/{runId}/inputs/{inputId}` 且 `inputId` 一致 | `Uint8Array` | `protocol_error`、`input_not_found`、`unreachable`、`timeout` |
 
 - 公共头：`Authorization: Bearer <token>`、`X-Executor-Protocol: 3`、`X-Request-Id`、`X-Client-Id`（总是带，取值见 `CMP-cli` 配置）、`X-Client-Address`（可选，仅服务端展示）。
-- poll 额外带 `X-Executor-Capabilities`：`run-inputs` 始终声明（`C-18`）；`extraCapabilities` 由组合根按已启动的能力注入，工作区文件面开启且观测 HTTP 启动成功时追加 `workspace-files`（`C-20`）；只给 poll 带，其它请求不带。
+- poll 额外带 `X-Executor-Capabilities`：`run-inputs` 始终声明（`C-18`）；`extraCapabilities` 由组合根按已启动的能力注入，工作区文件面开启且观测 HTTP 启动成功时追加 `workspace-files`（`C-20`），观测 HTTP 启动成功时追加 `file-preview-images`（`C-21`，与 `workspace_files_enabled` 无关）；只给 poll 带，其它请求不带。
 - 没有 `runId`/`register`/`heartbeat`/`claim`/`renew`/`bindSession`；`clientId` 只作为请求头，不在本地持久化，也不读服务端回写。
 - HTTP 状态与 JSON 信封不进入端口；错误码闭集：`unsupported_protocol`、`unauthorized`、`task_not_found`、`run_not_found`、`package_not_found`、`session_log_missing`、`invalid_state`、`invalid_archive`、`payload_too_large`、`unreachable`、`timeout`、`protocol_error`。
 - 二进制上传必须带 `Content-Length`；`bytes`/`sha256` 一律指压缩后内容。

@@ -2,7 +2,7 @@
 layer: design
 module: global
 status: current
-updated: 2026-12-19
+updated: 2026-12-23
 ---
 
 # 场景 UC → 测试矩阵（executor contract v3）
@@ -93,3 +93,16 @@ updated: 2026-12-19
 | 鉴权、方法、请求体边界、关闭行为 | `CMP-observer` | `tests/components/observer/workspace.test.ts` | `TC-WSF-103`/`104` | existing |
 | 组合根装配（开关开启后可访问） | `CMP-cli` | `tests/components/cli/observer-setup.test.ts` | — | existing |
 | 真实联调（`API-66`–`API-68`） | 编排侧 + client | 编排侧收敛工序（真实 client 模块）；运行中 dev client 的 health + `API-66` | — | existing（完整 CLI 的 `API-67`/`API-68`/`API-63`–`API-65` 待补） |
+
+## 6. 图片原始字节专项（`client-observability-v1` O-12 / `client-workspace-files-v1` W-04，2026-12-23）
+
+来源：编排侧 `REQ-0012` 转交的 [`client-proposal.md`](../../../../agent-flow-orchaster/docs/works/2026-12-23-image-preview/client-proposal.md)；client 侧契约与验收见 [`client-observability-v1`](contracts/client-observability-v1.md) §11.1、[`client-workspace-files-v1`](contracts/client-workspace-files-v1.md) §3.4，工序 [`2026-12-23-image-preview`](../works/2026-12-23-image-preview/brief.md)。
+
+| 能力 | 主责组件 | 测试文件 | 测试 ID | 状态 |
+|---|---|---|---|---|
+| 图片白名单、魔数（PNG/JPEG/GIF/WebP/BMP/AVIF）与反例 | 共享纯模块 | `tests/components/shared/image.test.ts` | `TC-IMG-001`–`003` | existing |
+| `W-04` 图片读取、符号链接、魔数伪装、上限 | `CMP-workspace-files` | `tests/components/workspace-files/files.test.ts` | `TC-IMG-004`/`005` | existing |
+| `O-12` 图片读取、路径/类型/缺失/极限 | `CMP-workspace` | `tests/components/observer/files.test.ts` | `TC-IMG-006`/`007` | existing |
+| `O-12`/`W-04` HTTP 契约：响应头、字节、鉴权/方法、run 状态、关闭、`details` | `CMP-observer` | `tests/components/observer/image.test.ts` | `TC-IMG-101`–`106` | existing |
+| `file-preview-images` 能力声明与 `workspace-files` 回归 | `CMP-cli` / `CMP-gateway` | `tests/components/cli/poll-capabilities.test.ts`、`tests/scenarios/v3-serve.test.ts` | `TC-IMG-110`、`TC-WSF-110` | existing |
+| 真实跨仓库联调（`API-69`/`API-70`） | 编排侧 + client | 编排侧工序（client 完成后） | — | planned |

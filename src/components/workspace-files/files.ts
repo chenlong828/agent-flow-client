@@ -8,6 +8,13 @@ import type {
   WorkspaceFileListing,
   WorkspaceFilesPort,
 } from "../observer/http-types.ts";
+import {
+  MAX_PREVIEW_IMAGE_BYTES,
+  PREVIEW_IMAGE_TOO_LARGE_DETAILS,
+  UNSUPPORTED_IMAGE_FORMAT_DETAILS,
+  detectPreviewImageMediaType,
+  type PreviewImageFile,
+} from "../shared/image.ts";
 import { WorkspaceFilesError } from "./errors.ts";
 import { mapFsError } from "./fs-errors.ts";
 import { ensureAbsolutePath } from "./paths.ts";
@@ -31,9 +38,7 @@ export class AbsoluteWorkspaceFiles implements WorkspaceFilesPort {
   async listDirectory(input: { path?: string }): Promise<WorkspaceFileListing> {
     const home = this.resolveHome();
     const path = input.path === undefined ? home : ensureAbsolutePath(input.path);
-    const info = await stat(path).catch((error: unknown) => {
-      throw mapFsError(error, "read", path);
-    });
+    const info = await statOrThrow(path);
     if (!info.isDirectory()) {
       throw new WorkspaceFilesError(415, "unsupported_file", `不是目录：${path}`);
     }
@@ -43,19 +48,13 @@ export class AbsoluteWorkspaceFiles implements WorkspaceFilesPort {
 
   async readFile(input: { path: string }): Promise<WorkspaceFileContent> {
     const path = ensureAbsolutePath(input.path);
-    const info = await stat(path).catch((error: unknown) => {
-      throw mapFsError(error, "read", path);
-    });
+    const info = await statOrThrow(path);
     if (!info.isFile()) {
       throw new WorkspaceFilesError(415, "unsupported_file", `不是普通文件：${path}`);
     }
-    const handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK).catch((error: unknown) => {
-      throw mapFsError(error, "read", path);
-    });
+    const handle = await openOrThrow(path);
     try {
-      const opened = await handle.stat().catch((error: unknown) => {
-        throw mapFsError(error, "read", path);
-      });
+      const opened = await fstatOrThrow(handle, path);
       if (!opened.isFile()) {
         throw new WorkspaceFilesError(415, "unsupported_file", `不是普通文件：${path}`);
       }
@@ -68,7 +67,37 @@ export class AbsoluteWorkspaceFiles implements WorkspaceFilesPort {
         ...body,
       };
     } finally {
-      await handle.close().catch(() => undefined);
+      await closeQuietly(handle);
+    }
+  }
+
+  async readImage(input: { path: string }): Promise<PreviewImageFile> {
+    const path = ensureAbsolutePath(input.path);
+    const info = await statOrThrow(path);
+    if (!info.isFile()) {
+      throw new WorkspaceFilesError(415, "unsupported_file", `不是普通文件：${path}`);
+    }
+    if (info.size > MAX_PREVIEW_IMAGE_BYTES) throw imageTooLarge(path);
+    const handle = await openOrThrow(path);
+    try {
+      const opened = await fstatOrThrow(handle, path);
+      if (!opened.isFile()) {
+        throw new WorkspaceFilesError(415, "unsupported_file", `不是普通文件：${path}`);
+      }
+      if (opened.size > MAX_PREVIEW_IMAGE_BYTES) throw imageTooLarge(path);
+      const buffer = Buffer.alloc(opened.size);
+      try {
+        await readFully(handle, buffer);
+      } catch (error) {
+        throw mapFsError(error, "read", path);
+      }
+      const mediaType = detectPreviewImageMediaType(buffer);
+      if (mediaType === null) {
+        throw new WorkspaceFilesError(415, "unsupported_file", `不支持的图片格式：${path}`, UNSUPPORTED_IMAGE_FORMAT_DETAILS);
+      }
+      return { mediaType, bytes: buffer };
+    } finally {
+      await closeQuietly(handle);
     }
   }
 
@@ -86,6 +115,38 @@ export class AbsoluteWorkspaceFiles implements WorkspaceFilesPort {
     } catch {
       throw new WorkspaceFilesError(500, "internal", "无法确定运行用户 home");
     }
+  }
+}
+
+async function statOrThrow(path: string): Promise<Stats> {
+  try {
+    return await stat(path);
+  } catch (error) {
+    throw mapFsError(error, "read", path);
+  }
+}
+
+async function openOrThrow(path: string): Promise<FileHandle> {
+  try {
+    return await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  } catch (error) {
+    throw mapFsError(error, "read", path);
+  }
+}
+
+async function fstatOrThrow(handle: FileHandle, path: string): Promise<Stats> {
+  try {
+    return await handle.stat();
+  } catch (error) {
+    throw mapFsError(error, "read", path);
+  }
+}
+
+async function closeQuietly(handle: FileHandle): Promise<void> {
+  try {
+    await handle.close();
+  } catch {
+    // 关闭失败不覆盖主流程结果
   }
 }
 
@@ -107,7 +168,11 @@ async function listEntries(path: string): Promise<{ entries: WorkspaceFileEntry[
       }
     }
   } finally {
-    await directory.close().catch(() => undefined);
+    try {
+      await directory.close();
+    } catch {
+      // 关闭目录失败不影响已读取的条目
+    }
   }
   const visible = entries.slice(0, MAX_ENTRIES);
   visible.sort(compareEntries);
@@ -162,4 +227,8 @@ async function readFully(handle: FileHandle, buffer: Buffer): Promise<void> {
     if (result.bytesRead === 0) break;
     offset += result.bytesRead;
   }
+}
+
+function imageTooLarge(path: string): WorkspaceFilesError {
+  return new WorkspaceFilesError(413, "payload_too_large", `图片超过 8 MiB 上限：${path}`, PREVIEW_IMAGE_TOO_LARGE_DETAILS);
 }

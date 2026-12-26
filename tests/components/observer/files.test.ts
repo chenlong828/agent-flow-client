@@ -1,13 +1,19 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WorkspaceFileReader, RunFileError } from "../../../src/components/workspace/files.ts";
+import { MAX_PREVIEW_IMAGE_BYTES } from "../../../src/components/shared/image.ts";
 
+const IMAGE_FIXTURES = join(import.meta.dir, "../../fixtures/image-preview");
 const roots: string[] = [];
 afterEach(async () => {
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
 });
+
+async function fixtureBytes(name: string): Promise<Uint8Array<ArrayBuffer>> {
+  return new Uint8Array(await Bun.file(join(IMAGE_FIXTURES, name)).arrayBuffer());
+}
 
 async function setup() {
   const root = await mkdtemp(join(tmpdir(), "afc-files-"));
@@ -42,6 +48,73 @@ describe("运行文件读取", () => {
     const reader = new WorkspaceFileReader();
     await expect(reader.read({ root: "task-space", rootPath: root, path: "../etc/passwd", maxBytes: 10 })).rejects.toBeInstanceOf(RunFileError);
     await expect(reader.read({ root: "task-space", rootPath: root, path: "reports", maxBytes: 10 })).rejects.toMatchObject({ code: "unsupported_file" });
+  });
+
+  test("TC-IMG-006 run 文件图片读取与路径/类型错误", async () => {
+    const root = await setup();
+    const reader = new WorkspaceFileReader();
+    const bytes = await fixtureBytes("pixel.png");
+    await writeFile(join(root, "reports", "chart.png"), bytes);
+    const result = await reader.readImage({ root: "task-space", rootPath: root, path: "reports/chart.png" });
+    expect(result.mediaType).toBe("image/png");
+    expect(new Uint8Array(result.bytes)).toEqual(bytes);
+
+    await writeFile(join(root, "fake.png"), "plain text");
+    await expect(reader.readImage({ root: "task-space", rootPath: root, path: "fake.png" })).rejects.toMatchObject({
+      status: 415,
+      code: "unsupported_file",
+      details: { reason: "unsupported_image_format" },
+    });
+    await expect(reader.readImage({ root: "task-space", rootPath: root, path: "reports" })).rejects.toMatchObject({
+      status: 415,
+      code: "unsupported_file",
+    });
+
+    await symlink(join(root, "reports", "chart.png"), join(root, "link.png"));
+    await expect(reader.readImage({ root: "task-space", rootPath: root, path: "link.png" })).rejects.toMatchObject({
+      status: 415,
+      code: "unsupported_file",
+    });
+
+    const outside = await mkdtemp(join(tmpdir(), "afc-outside-"));
+    roots.push(outside);
+    await writeFile(join(outside, "secret.png"), bytes);
+    await symlink(outside, join(root, "escape"));
+    await expect(reader.readImage({ root: "task-space", rootPath: root, path: "escape/secret.png" })).rejects.toMatchObject({
+      status: 400,
+      code: "path_escape",
+    });
+
+    await expect(reader.readImage({ root: "task-space", rootPath: root, path: "../etc/passwd" })).rejects.toMatchObject({
+      status: 400,
+      code: "path_escape",
+    });
+    await expect(reader.readImage({ root: "task-space", rootPath: root, path: "/etc/passwd" })).rejects.toMatchObject({
+      status: 400,
+      code: "path_escape",
+    });
+    await expect(reader.readImage({ root: "task-space", rootPath: root, path: "missing.png" })).rejects.toMatchObject({
+      status: 404,
+      code: "file_not_found",
+    });
+  });
+
+  test("TC-IMG-007 run 图片恰好 8 MiB 通过，超过 1 字节返回 413", async () => {
+    const root = await setup();
+    const reader = new WorkspaceFileReader();
+    const base = await fixtureBytes("pixel.png");
+    const exact = Buffer.concat([base, Buffer.alloc(MAX_PREVIEW_IMAGE_BYTES - base.length)]);
+    await writeFile(join(root, "exact.png"), exact);
+    const result = await reader.readImage({ root: "task-space", rootPath: root, path: "exact.png" });
+    expect(result.mediaType).toBe("image/png");
+    expect(result.bytes.byteLength).toBe(MAX_PREVIEW_IMAGE_BYTES);
+
+    await writeFile(join(root, "oversize.png"), Buffer.concat([exact, Buffer.from([0])]));
+    await expect(reader.readImage({ root: "task-space", rootPath: root, path: "oversize.png" })).rejects.toMatchObject({
+      status: 413,
+      code: "payload_too_large",
+      details: { limit: "preview_image_bytes", maxBytes: MAX_PREVIEW_IMAGE_BYTES },
+    });
   });
 
   test("超过 1 MiB 截断", async () => {

@@ -146,28 +146,43 @@ describe("v3 serve：task-space / 日志 / 归档", () => {
     stub.server.stop(true);
   }, 30_000);
 
-  test("带 runId 的初始资料：写入 task-space/inputs、只读，poll 声明 run-inputs 能力", async () => {
+  test("带 runId 的初始资料：写入 task-space/inputs、只读，poll 声明 run-inputs 与图片预览能力", async () => {
     const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01]);
-    const { stub, task, child } = await fixture({ runInputs: [{ inputId: "in-1", name: "01-界面截图.png", bytes }] });
+    const { stub, task, child } = await fixture({
+      runInputs: [{ inputId: "in-1", name: "01-界面截图.png", bytes }],
+      observability: "[observability.http]\nport = 0\n",
+    });
     await waitFor(() => stub.results().length >= 1);
     expect(stub.results()[0]?.status).toBe("succeeded");
     const file = join(task.taskSpacePath, "inputs", "01-界面截图.png");
     expect(new Uint8Array(await Bun.file(file).arrayBuffer())).toEqual(bytes);
     expect((await stat(file)).mode & 0o777).toBe(0o400);
     const poll = stub.requests.find((request) => request.path.endsWith("/poll"));
-    expect(poll?.headers["x-executor-capabilities"]).toBe("run-inputs");
+    expect(poll?.headers["x-executor-capabilities"]).toBe("run-inputs,file-preview-images");
     stub.setStop(true);
     expect(await child.exited).toBe(0);
     stub.server.stop(true);
   }, 40_000);
 
-  test("工作区文件面开启且 HTTP 启动后，poll 能力头追加 workspace-files", async () => {
+  test("工作区文件面开启且 HTTP 启动后，poll 能力头追加 workspace-files 与 file-preview-images", async () => {
     const { stub, child } = await fixture({
       observability: "[observability.http]\nport = 0\nworkspace_files_enabled = true\n",
     });
     await waitFor(() => stub.results().length >= 1);
     const poll = stub.requests.find((request) => request.path.endsWith("/poll"));
-    expect(poll?.headers["x-executor-capabilities"]).toBe("run-inputs,workspace-files");
+    expect(poll?.headers["x-executor-capabilities"]).toBe("run-inputs,workspace-files,file-preview-images");
+    stub.setStop(true);
+    expect(await child.exited).toBe(0);
+    stub.server.stop(true);
+  }, 40_000);
+
+  test("观测 HTTP 关闭时 poll 不声明 file-preview-images", async () => {
+    const { stub, child } = await fixture({
+      observability: "[observability.http]\nenabled = false\n",
+    });
+    await waitFor(() => stub.results().length >= 1);
+    const poll = stub.requests.find((request) => request.path.endsWith("/poll"));
+    expect(poll?.headers["x-executor-capabilities"]).toBe("run-inputs");
     stub.setStop(true);
     expect(await child.exited).toBe(0);
     stub.server.stop(true);

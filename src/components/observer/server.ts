@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import type { AttemptStatus, AttemptSummary, ObservationEvent, SessionRichEvent, SessionSummary } from "./types.ts";
 import { OBSERVABILITY_VERSION } from "./types.ts";
 import { errorResponse, json } from "./http.ts";
-import { attemptDetail, attemptLogs, health, listAttempts, raw, runFileContent, runFiles, sessionDetail, sessionEvents } from "./routes.ts";
+import { attemptDetail, attemptLogs, health, listAttempts, raw, runFileContent, runFileRaw, runFiles, sessionDetail, sessionEvents } from "./routes.ts";
 import { attemptStream, sessionStream } from "./sse.ts";
 import { routeWorkspace } from "./workspace-routes.ts";
 import type { ObserverConfig, ObserverDeps, RunFileRoot } from "./http-types.ts";
@@ -116,6 +116,7 @@ async function routeRuns(deps: ObserverDeps, url: URL, segments: string[]): Prom
   if (runId === undefined || segments[2] !== "files") throw new ObserverError(404, "not_found", "路径不存在");
   if (segments.length === 3) return json(await runFiles(deps, runId, url));
   if (segments.length === 4 && segments[3] === "content") return json(await runFileContent(deps, runId, url));
+  if (segments.length === 4 && segments[3] === "raw") return await runFileRaw(deps, runId, url);
   throw new ObserverError(404, "not_found", "路径不存在");
 }
 

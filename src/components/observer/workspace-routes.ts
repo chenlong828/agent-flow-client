@@ -1,10 +1,10 @@
 import type { ObserverDeps } from "./http-types.ts";
 import { ObserverError } from "./http-types.ts";
-import { json } from "./http.ts";
+import { binary, json } from "./http.ts";
 
 const MAX_BODY_BYTES = 8192;
 
-/** 工作区文件面 W-01–W-03；文件操作由 CMP-workspace-files 提供。 */
+/** 工作区文件面 W-01–W-04；文件操作由 CMP-workspace-files 提供。 */
 export async function routeWorkspace(
   deps: ObserverDeps,
   request: Request,
@@ -16,22 +16,32 @@ export async function routeWorkspace(
   }
   const port = deps.workspaceFiles;
   if (port === undefined) throw new ObserverError(500, "internal", "工作区文件面未装配");
-  if (segments.length === 2 && segments[1] === "files") {
-    requireMethod(request, "GET");
-    const path = url.searchParams.get("path");
-    return json(await port.listDirectory(path === null ? {} : { path }));
+  switch (segments.slice(1).join("/")) {
+    case "files": {
+      requireMethod(request, "GET");
+      const path = url.searchParams.get("path");
+      return json(await port.listDirectory(path === null ? {} : { path }));
+    }
+    case "files/content": {
+      requireMethod(request, "GET");
+      const path = url.searchParams.get("path");
+      if (path === null) throw new ObserverError(400, "validation_error", "path 必填");
+      return json(await port.readFile({ path }));
+    }
+    case "files/raw": {
+      requireMethod(request, "GET");
+      const path = url.searchParams.get("path");
+      if (path === null) throw new ObserverError(400, "validation_error", "path 必填");
+      const image = await port.readImage({ path });
+      return binary(image.bytes, image.mediaType);
+    }
+    case "directories": {
+      requireMethod(request, "POST");
+      return json(await port.createDirectory({ path: await readDirectoryPath(request) }), 201);
+    }
+    default:
+      throw new ObserverError(404, "not_found", "路径不存在");
   }
-  if (segments.length === 3 && segments[1] === "files" && segments[2] === "content") {
-    requireMethod(request, "GET");
-    const path = url.searchParams.get("path");
-    if (path === null) throw new ObserverError(400, "validation_error", "path 必填");
-    return json(await port.readFile({ path }));
-  }
-  if (segments.length === 2 && segments[1] === "directories") {
-    requireMethod(request, "POST");
-    return json(await port.createDirectory({ path: await readDirectoryPath(request) }), 201);
-  }
-  throw new ObserverError(404, "not_found", "路径不存在");
 }
 
 function requireMethod(request: Request, method: "GET" | "POST"): void {

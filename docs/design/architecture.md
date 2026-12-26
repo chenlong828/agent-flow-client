@@ -2,7 +2,7 @@
 layer: design
 module: global
 status: current
-updated: 2026-12-19
+updated: 2026-12-23
 ---
 
 # 执行面客户端架构
@@ -56,11 +56,11 @@ updated: 2026-12-19
 
 ### 3.3 只读观测面（消费方拉取）
 
-`CMP-observer` 提供 `/api/v1/observability` 的 `O-01`–`O-11`，全部 `GET`/SSE；消费方主动拉取或订阅，client 不推送进度。
+`CMP-observer` 提供 `/api/v1/observability` 的 `O-01`–`O-12`，全部 `GET`/SSE；消费方主动拉取或订阅，client 不推送进度。
 
 | 消费方 | 入口 | 用途 |
 |---|---|---|
-| 调度器 `CMP-observability-client` 适配器 | `O-06`–`O-11`（含文件） | 经产品 API `API-48`–`53` 代理 session、事件、raw 与文件 |
+| 调度器 `CMP-observability-client` 适配器 | `O-06`–`O-12`（含文件与图片原始字节） | 经产品 API 代理 session、事件、raw 与文件（图片预览接口由编排侧另行接入） |
 | UI | 调度器产品 API（不直连 client） | 会话 Tab、文件 Tab；执行期按需刷新或订阅 SSE |
 | 运维/排障 | 直连 loopback 或经调度器 | health、attempt、session、raw |
 
@@ -70,7 +70,9 @@ updated: 2026-12-19
 
 ### 3.4 工作区文件面（受控 HTTP）
 
-`CMP-observer` 在 `/api/v1/observability/workspace/*` 提供 `W-01`–`W-03`（列目录、读文本、建一级目录），复用观测 HTTP 服务、base、Bearer 与错误信封；`CMP-workspace-files` 负责任意绝对路径的文件操作。默认关闭（`[observability.http].workspace_files_enabled`）；开启且 HTTP 启动成功后才在 poll 声明 `workspace-files` 能力。不设根白名单，访问范围由运行用户权限决定；不提供文件写入/删除/上传/下载。契约见 [`contracts/client-workspace-files-v1.md`](contracts/client-workspace-files-v1.md)。
+`CMP-observer` 在 `/api/v1/observability/workspace/*` 提供 `W-01`–`W-04`（列目录、读文本、建一级目录、图片原始字节），复用观测 HTTP 服务、base、Bearer 与错误信封；`CMP-workspace-files` 负责任意绝对路径的文件操作。默认关闭（`[observability.http].workspace_files_enabled`）；开启且 HTTP 启动成功后才在 poll 声明 `workspace-files` 能力。不设根白名单，访问范围由运行用户权限决定；不提供文件写入/删除/上传/下载。契约见 [`contracts/client-workspace-files-v1.md`](contracts/client-workspace-files-v1.md)。
+
+图片原始字节读取（`O-12` 运行文件、`W-04` 工作区文件）共用 `src/components/shared/image.ts` 的白名单、8 MiB 上限与魔数规则，成功响应为原始字节；`file-preview-images` 能力在观测 HTTP 启动成功即声明（与 `workspace_files_enabled` 无关），`W-04` 仍受该开关约束。契约见 `client-observability-v1` §11.1 与 `client-workspace-files-v1` §3.4。
 
 ## 4. 组件与分层
 
@@ -86,8 +88,8 @@ updated: 2026-12-19
 | L0 | `CMP-store` | journal、实例锁、孤儿进程记录 |
 | L0 | `CMP-signal` | per-attempt 信号目录与 config、stdio signal server 预检/采集/清理；实现 `SignalPort` |
 | L0 | `CMP-observability` | 结构化日志、`doctor`、脱敏、attempt/session 观测事件存储 |
-| L0 | `CMP-observer` | 观测 HTTP、SSE、运行文件查询与工作区文件面路由（O-01–O-11、W-01–W-03） |
-| L0 | `CMP-workspace-files` | 任意绝对路径的列目录、读文本、建一级目录（实现 `WorkspaceFilesPort`） |
+| L0 | `CMP-observer` | 观测 HTTP、SSE、运行文件查询与工作区文件面路由（O-01–O-12、W-01–W-04） |
+| L0 | `CMP-workspace-files` | 任意绝对路径的列目录、读文本、图片原始字节、建一级目录（实现 `WorkspaceFilesPort`） |
 
 端口（`SchedulerPort` / `RuntimePort` / `WorkspacePort` / `AssetPort` / `JournalPort`）全部定义在 `CMP-executor`，L0 实现并在组合根注入。依赖方向：L2 → L1 → 端口 ← L0，L0 之间不横向调用。
 
@@ -106,7 +108,7 @@ updated: 2026-12-19
 | L0 | `CMP-signal` | [`components/CMP-signal/spec.md`](components/CMP-signal/spec.md) | active | 信号契约版本、server 分发形态 |
 | L0 | `CMP-observability` | [`components/CMP-observability/spec.md`](components/CMP-observability/spec.md) | active | 观测字段、sink、脱敏规则 |
 | L0 | `CMP-observer` | [`components/CMP-observer/spec.md`](components/CMP-observer/spec.md) | active | 观测 API、SSE、文件查询、工作区文件面路由 |
-| L0 | `CMP-workspace-files` | [`components/CMP-workspace-files/spec.md`](components/CMP-workspace-files/spec.md) | active | 任意路径文件操作、路径校验、文本判定与上限 |
+| L0 | `CMP-workspace-files` | [`components/CMP-workspace-files/spec.md`](components/CMP-workspace-files/spec.md) | active | 任意路径文件操作、路径校验、文本/图片判定与上限 |
 
 ### 4.2 跨组件契约总览
 
@@ -123,7 +125,7 @@ updated: 2026-12-19
 | `RunRegistryPort` | `CMP-executor` | `CMP-store` | executor | run → workspace/task-space |
 | `SignalPort` | `CMP-executor` | `CMP-signal` | executor | 结果信号目录、预检、采集与清理 |
 | `RunInputPort` | `CMP-executor` | `CMP-gateway` | executor | run 初始资料列表/下载（`EXE-06/07`） |
-| `WorkspaceFilesPort` | `CMP-observer` | `CMP-workspace-files` | `CMP-observer` | 工作区文件面 `W-01`–`W-03` 的任意路径文件操作 |
+| `WorkspaceFilesPort` | `CMP-observer` | `CMP-workspace-files` | `CMP-observer` | 工作区文件面 `W-01`–`W-04` 的任意路径文件操作 |
 
 **端口方法速查**（完整签名见 `CMP-executor` §3.4）：
 
@@ -131,7 +133,7 @@ updated: 2026-12-19
 |---|---|---|
 | `SchedulerPort` | `poll`、`reportResult`、`downloadPackage`、`uploadSessionLog`、`uploadArchive` | client → 调度器；结果按 `taskId` 首份为准；poll 长轮询 |
 | `RunInputPort` | `listRunInputs`、`downloadRunInput` | client → 调度器；只读；旧服务端 404 视为无资料 |
-| `WorkspaceFilesPort` | `listDirectory`、`readFile`、`createDirectory` | observer → 文件系统；列/读只读，建目录原子；不缓存 |
+| `WorkspaceFilesPort` | `listDirectory`、`readFile`、`readImage`、`createDirectory` | observer → 文件系统；列/读/图片只读，建目录原子；不缓存 |
 | `RuntimePort` | `ensureInstance`、`newSession`、`prompt`、`cancel`、`closeSession`、`shutdownInstance`、`activeSessions` | executor → DSH；`ensureInstance`/`closeSession` 幂等；prompt 受取消/超时 |
 | `WorkspacePort` | `ensureContainer`、`validate`、`resolve`、`ensureTaskSpace`、`packTaskSpace`、`inputs`（`WorkspaceInputsPort`） | executor → 文件系统；容器预置；路径不越界；初始资料原子写入 |
 | `AssetPort` | `install`、`verify`、`currentDigest` | executor → 技能包；同 digest `install` 为空操作；失败回滚 |
@@ -173,6 +175,7 @@ updated: 2026-12-19
 | `CMP-cli` | `CMP-runtime` | `RuntimeAdmin`（doctor/reap） | 同步 | 冷 | 记录并继续 |
 | `CMP-cli` | `CMP-workspace` / `CMP-assets` | `*Admin.diagnose` | 同步 | 冷 | 记录并继续 |
 | `CMP-observer` | `CMP-workspace-files` | `WorkspaceFilesPort` | 同步 | 冷 | 文件系统错误归一为 4xx/5xx；不影响执行 |
+| `CMP-observer` | `CMP-workspace` | 运行文件读取（`readImage` 供 `O-12`） | 同步 | 冷 | run 根越界/类型/限额归一为 4xx；不影响执行 |
 | `CMP-executor` | `CMP-result` | `assemble` / `classify` | 同步（纯函数） | 冷 | 不可失败 |
 | `CMP-executor` | `SchedulerPort` | 不直接依赖（由 CLI 上报） | — | — | — |
 | `CMP-executor` | `RuntimePort` | `ensureInstance` / `newSession` / `prompt` / `cancel` / `closeSession` / `shutdownInstance` | 同步（长等） | 冷 | 关坏 session；节点失败 |
@@ -210,8 +213,8 @@ updated: 2026-12-19
 | `CMP-store` | `append`、`mark`、`settled`、孤儿记录 | 追加不覆盖；结果先落盘；可降级读取 |
 | `CMP-signal` | `prepare`（契约集合）、`collect`、`cleanup`、`contract`/`directory`/`mcp`、stdio server | per-attempt 隔离；seq 续号；server 幂等启动；一次 attempt 一个 server、每个契约一个工具 |
 | `CMP-observability` | `log`、`child`、脱敏、`collect`、`render`、`exitCode` | 日志不阻塞；不泄漏凭据/原文 |
-| `CMP-observer` | `ObservationHttpServer`、`ObserverAuth`、SSE、运行文件查询、工作区文件面路由 | O-01–O-11 只读；W-01–W-03 委托；默认关闭 |
-| `CMP-workspace-files` | `AbsoluteWorkspaceFiles`、路径校验、错误映射、文本判定 | 任意绝对路径；无根白名单；不落盘 |
+| `CMP-observer` | `ObservationHttpServer`、`ObserverAuth`、SSE、运行文件查询、工作区文件面路由 | O-01–O-12 只读；W-01–W-04 委托；工作区文件面默认关闭 |
+| `CMP-workspace-files` | `AbsoluteWorkspaceFiles`、路径校验、错误映射、文本/图片判定 | 任意绝对路径；无根白名单；不落盘 |
 
 ### 4.5 需求/场景到组件的追溯
 
@@ -232,6 +235,7 @@ S0 不接调度器：`SCN-0001` 的触发用 `CMP-cli` 的 `run` + `LocalSchedul
 | 技能安装 | 冷 | 每节点/技能集变化 | executor → `AssetPort` → assets | 0（assets 自持下载） | 原子回滚；不 prompt；失败 asset 类 | 独立 staging/cache；大小上限 | digest + 原子替换；观测包名/大小/耗时 |
 | 观测拉取 | 冷 | 按需（UI/调度器/排障） | UI → 产品 API → 适配器 → `CMP-observer` | 0 | 超时/404/410、SSE 断线；只影响观测 | 独立只读面；不占执行队列 | 事件/SSE；不判活、不触发重派 |
 | 工作区文件面 | 冷 | 用户浏览/建目录；按需 | UI → 产品 API → 适配器 → `CMP-observer` → `WorkspaceFilesPort` → `CMP-workspace-files` | 0（本地文件系统） | 4xx/5xx；超时只影响该请求；默认关闭 | 与观测服务同进程；不占执行队列 | 读当前文件系统；建目录原子；不记录内容 |
+| 图片原始字节 | 冷 | 图片预览；按需 | UI → 产品 API（`API-69`/`API-70`）→ `CMP-observability-client` → `O-12`/`W-04` → `CMP-workspace`/`CMP-workspace-files` | 0（本地文件系统） | 4xx（413/415 带 `details`）/5xx；超时只影响该请求 | 与观测服务同进程；单请求最多 8 MiB 缓冲 | 只读、不缓存、不记录内容；`file-preview-images` 能力门禁 |
 | 恢复/`doctor` | 冷 | 启动/手动 | CLI → store / runtime / workspace / assets `*Admin` | 0（S0 不查网络） | 降级跳过坏记录；检查失败不阻塞启动 | 实例串行清理；不与执行共享锁 | `pending`/orphan/检查项；脱敏 |
 
 ### 4.7 验证入口与 CI 门禁
@@ -247,8 +251,8 @@ S0 不接调度器：`SCN-0001` 的触发用 `CMP-cli` 的 `run` + `LocalSchedul
 | `CMP-assets` | `tests/components/assets/` | 原子替换/失败回滚；digest 幂等；脚本权限；安全解包 |
 | `CMP-store` | `tests/components/store/` | journal 重建；损坏降级；双跑锁；孤儿记录 |
 | `CMP-observability` | `tests/components/observability/` | 关联键；脱敏；轮转；`doctor` 输出/退出码 |
-| `CMP-observer` | `tests/components/observer/` | O-01–O-11 / W-01–W-03 契约；SSE；鉴权；路径/请求边界 |
-| `CMP-workspace-files` | `tests/components/workspace-files/` | 路径校验；列表/读取/建目录；截断/二进制/符号链接 |
+| `CMP-observer` | `tests/components/observer/` | O-01–O-12 / W-01–W-04 契约；SSE；鉴权；路径/请求边界 |
+| `CMP-workspace-files` | `tests/components/workspace-files/` | 路径校验；列表/读取/图片/建目录；截断/二进制/符号链接 |
 
 CI 至少守住：`bun test`、`bun run typecheck`、`bun run docs:check`、`bun run quality:gate`、契约测试、import 边界检查；S0 起加进程残留冒烟（取消/崩溃后 `kill -0` 为假）。
 
@@ -355,6 +359,7 @@ CI 至少守住：`bun test`、`bun run typecheck`、`bun run docs:check`、`bun
 - review 应急确认（`TaskRequest.confirmation`）已落地（2026-11-19）：review 任务同一 attempt 同时挂 `mcp__agentflow__signal` 与 `mcp__agentflow__confirm`；一次 attempt 一个 `agentflow` server、按契约集合产出 `tools[]`，采集按 `kind` 分派校验。工序见 `docs/history/works/2026-11-19-confirm-channel-client/`。
 - 只读观测面 v1 已落地（2026-11-17）：`CMP-observer` 提供 O-01–O-11（health/attempts/logs/SSE/session/raw/files/富 session SSE），契约见 [`contracts/client-observability-v1.md`](contracts/client-observability-v1.md)；`CMP-observability` 存 attempt/session 事件，`CMP-runtime` 管 raw，`CMP-store` 管 run 注册表。调度器侧 runId 富化、URL 登记与适配器已落地（2026-11-17），UI 的文件/会话视图待 UI 项目接入。执行期可见性按「消费方主动拉取」执行，不设 5s 进度推送（决策见 [`2026-11-17-execution-visibility-pull.md`](../history/decisions/2026-11-17-execution-visibility-pull.md)）。
 - 工作区文件面已落地（2026-12-19，P1）：新增 L0 `CMP-workspace-files`（实现 `WorkspaceFilesPort`）；`CMP-observer` 在观测 HTTP 服务上承载 `W-01`–`W-03`；默认关闭，观测 HTTP 启动且 `[observability.http].workspace_files_enabled=true` 时 poll 追加 `workspace-files` 能力；契约见 [`contracts/client-workspace-files-v1.md`](contracts/client-workspace-files-v1.md)，工序见 `docs/works/2026-12-19-workspace-files/`。
+- 图片原始字节读取已落地（2026-12-23，P2）：新增 `O-12`/`W-04` 与共享纯模块 `src/components/shared/image.ts`（白名单、8 MiB、魔数）；观测 HTTP 启动成功即声明 `file-preview-images`，`W-04` 仍受 `workspace_files_enabled` 约束；契约见 [`contracts/client-observability-v1.md`](contracts/client-observability-v1.md) §11.1 与 [`contracts/client-workspace-files-v1.md`](contracts/client-workspace-files-v1.md) §3.4，工序见 [`docs/works/2026-12-23-image-preview/`](../works/2026-12-23-image-preview/brief.md)；编排侧图片接口待实现。
 
 ## 13. 分级与确认
 
@@ -379,5 +384,6 @@ CI 至少守住：`bun test`、`bun run typecheck`、`bun run docs:check`、`bun
 - **信号能力已落地（2026-11-18，P1）**：新增第 10 个组件 `CMP-signal`（L0），组件切分由「9 组件不变」更新为 10；`SignalPort` 由 `CMP-executor` 定义；`<stateRoot>/signals/` 归 `CMP-signal` 写。用户 2026-11-18 确认按「新增 L0 组件」落地。
 - **工作区文件面已落地（2026-12-19，P1）**：新增 L0 组件 `CMP-workspace-files`，实现 `WorkspaceFilesPort`；观测 HTTP 服务仍由 `CMP-observer` 承载 `W-01`–`W-03`；`workspace_files_enabled` 默认关闭，开启且 HTTP 启动成功才声明 `workspace-files` 能力。用户 2026-12-19 指示先规划并实现，契约差异与编排侧收敛项见 `docs/works/2026-12-19-workspace-files/`。
 - **run 初始资料已落地（2026-11-19，P2）**：poll 声明 `X-Executor-Capabilities: run-inputs`；新增只读端点 `EXE-06/07` 与 `RunInputPort`；`WorkspacePort` 增 `inputs` 子能力（`<task-space>/inputs/`，原子写只读）；模型条目声明 `input: ["text","image"]` 使 `read_image` 可用。无组件切分变化，不升协议版本。
+- **图片原始字节已落地（2026-12-23，P2）**：新增 `O-12`/`W-04`、`file-preview-images` 能力与共享图片规则；跨 `CMP-workspace`/`CMP-workspace-files`/`CMP-observer`/`CMP-cli`，无组件切分、数据所有权与配置键变化；用户 2026-12-23 确认按提案契约执行，先 client 后编排侧；实现工序见 `docs/works/2026-12-23-image-preview/`。
 - **review 应急确认已落地（2026-11-19，P2）**：`TaskRequest` 增可选 `confirmation`；`SignalPort.prepare/collect` 改为契约集合；一个 server 暴露多个工具。无组件切分/数据所有权变化，不升协议版本。
 - **S2 已落地（2026-11-09，A 方案内）**：顺序两节点、技能切换、同 attempt 幂等、同容器技能集冲突守卫、清理幂等；Q1 保持 A，不升协议版本；fan-out 真并发留 B 决策。见 `docs/history/works/2026-11-09-s2-linear-and-recovery/result.md`。

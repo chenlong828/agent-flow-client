@@ -2,15 +2,15 @@
 layer: design
 module: execution-plane
 status: current
-updated: 2026-12-19
+updated: 2026-12-23
 contract: client-workspace-files-v1
-version: 2026-12-19.1
+version: 2026-12-23.1
 ---
 
 # client-workspace-files-v1：client 工作区文件面
 
-> 依据：编排侧 [`client-handoff.md`](../../../../agent-flow-orchaster/docs/works/2026-12-17-client-workspace-management/client-handoff.md) 的工作区文件面交接草案（2026-12-19 实现）。本契约由 client 作为服务提供方维护；与编排侧适配器消费口径的差异见 client 工序 [`2026-12-19-workspace-files`](../../works/2026-12-19-workspace-files/contract-diff.md)。
-> 本面复用观测面 HTTP 服务、base、Bearer 与错误信封，但与只读观测面 `O-01`–`O-11` 是**独立契约**；不改变观测面的只读承诺。
+> 依据：编排侧 [`client-handoff.md`](../../../../agent-flow-orchaster/docs/works/2026-12-17-client-workspace-management/client-handoff.md) 的工作区文件面交接草案（2026-12-19 实现）；2026-12-23 增 `W-04`（图片原始字节，见编排侧 [`client-proposal.md`](../../../../agent-flow-orchaster/docs/works/2026-12-23-image-preview/client-proposal.md)）。本契约由 client 作为服务提供方维护；与编排侧适配器消费口径的差异见 client 工序 [`2026-12-19-workspace-files`](../../works/2026-12-19-workspace-files/contract-diff.md)。
+> 本面复用观测面 HTTP 服务、base、Bearer 与错误信封，但与只读观测面 `O-01`–`O-12` 是**独立契约**；不改变观测面的只读承诺。
 > 路径是绝对 POSIX 路径；不设根白名单，符号链接按操作系统语义跟随。访问范围由 client 运行用户权限决定。
 
 ## 1 端点总表
@@ -22,19 +22,21 @@ base = poll 时上报的 `X-Observability-Url`（默认 `http://127.0.0.1:17890/
 | `W-01` | `GET /workspace/files?path=<绝对路径>` | 列一层目录；省略 `path` 时从运行用户 home 起 | 200 `WorkspaceFileListing` |
 | `W-02` | `GET /workspace/files/content?path=<绝对路径>` | 读文本；二进制只返回元数据 | 200 `WorkspaceFileContent` |
 | `W-03` | `POST /workspace/directories` | 创建一级空目录，不递归、不覆盖 | 201 `{path}` |
+| `W-04` | `GET /workspace/files/raw?path=<绝对路径>` | 读取图片原始字节 | 200 + 图片字节 |
 
 - `W-01` 的完整调用路径示例：`{base}/workspace/files`。
 - 只支持上表方法；方法不匹配返回 `405 method_not_allowed`。
 - 面关闭时 `/workspace/*` 返回 `403 workspace_files_disabled`（鉴权之后判断）；未匹配的子路径返回 `404 not_found`。
-- 不在本面范围：文件写入、重命名、删除、上传、下载、递归建目录、改权限、git 操作。
+- 不在本面范围：文件写入、重命名、删除、上传、下载、递归建目录、改权限、git 操作。`W-04` 是只读预览，不是下载语义（不返回 `content-disposition`/`range`/`etag`）。
 
 ## 2 传输、鉴权与能力
 
 - 传输：复用观测面 HTTP 服务；JSON UTF-8、camelCase、ISO-8601 UTC；响应带 `cache-control: no-store`、`x-content-type-options: nosniff`。
 - 鉴权：与观测面相同。token 非空时要求 `Authorization: Bearer <token>`；token 为空时，配置层只允许在 loopback 地址监听（非 loopback 无 token 拒绝启动），**请求级不做来源地址判断**。401 响应为 `{"error":{"code":"unauthorized",...}}`。
 - 配置：`[observability.http].workspace_files_enabled`，默认 `false`；设为 `true` 时要求同一 `[observability.http].enabled=true`，否则配置加载失败（`config_invalid`/退出 2）。
-- 能力声明：只有 `workspace_files_enabled=true` 且观测面 HTTP 服务启动成功时，poll 的 `X-Executor-Capabilities` 追加 `workspace-files`；实际发送形式为 `run-inputs,workspace-files`（逗号分隔，顺序无语义）。HTTP 未启动、开关关闭或配置未启用时不声明。
-- 关闭时接口行为：`403 workspace_files_disabled`；默认关闭，不暴露能力。
+- 能力声明：只有 `workspace_files_enabled=true` 且观测面 HTTP 服务启动成功时，poll 的 `X-Executor-Capabilities` 追加 `workspace-files`；HTTP 未启动、开关关闭或配置未启用时不声明。
+- 图片预览能力：新增 `file-preview-images`（顺序无语义）；只要观测面 HTTP 服务启动成功就声明，与 `workspace_files_enabled` 无关，表示该 client 已实现 `O-12` 与 `W-04`。同时开启工作区文件面时实际发送形式为 `run-inputs,workspace-files,file-preview-images`；`W-04` 仍受 `workspace_files_enabled` 约束，关闭时返回 `403 workspace_files_disabled`。
+- 关闭时接口行为：`403 workspace_files_disabled`；默认关闭，不声明 `workspace-files` 能力（`file-preview-images` 仍按观测 HTTP 启动声明）。
 - 不新增 `X-Observability-Url`、第二个 URL 或执行面 poll 端点，不升 `X-Executor-Protocol`。
 
 ## 3 对象与端点
@@ -101,6 +103,15 @@ base = poll 时上报的 `X-Observability-Url`（默认 `http://127.0.0.1:17890/
 - 无权限或只读文件系统返回 `403 file_permission_denied`；路径过长返回 `400 validation_error`。
 - 父路径中的符号链接按操作系统语义跟随；目标路径本身是符号链接时按「已存在」处理。
 
+### 3.4 `W-04` 图片原始字节读取
+
+查询：`path` 必填。缺失返回 `400 validation_error`；空串、非绝对、非规范化、控制字符、超长沿用 §4 路径校验返回 `400 validation_error`。
+
+- 路径语义与 `W-02` 一致：绝对、规范化 POSIX 路径；符号链接按操作系统语义跟随；目标必须是普通文件，目录、设备、FIFO、socket 等非普通文件返回 `415 unsupported_file`；不存在、断链、环返回 `404 file_not_found`；无权限返回 `403 file_permission_denied`。
+- 成功 `200`：响应体是图片原始字节；带 `content-type`（白名单图片 MIME，按实际字节魔数判定）、`content-length`（文件大小）、`cache-control: no-store`、`x-content-type-options: nosniff`；不返回 `content-disposition`/`range`/`etag`/`accept-ranges`。
+- 图片 MIME 白名单、魔数识别与 8 MiB 上限与 `O-12` 相同，以 [`client-observability-v1`](client-observability-v1.md) §11.1 为准；超限返回 `413 payload_too_large`、魔数不符返回 `415 unsupported_file`，`details` 同那里。
+- 尺寸判定先于读取与魔数判定；读取结果不落盘、不缓存、不写日志、不转 JSON/base64。
+
 ## 4 路径校验
 
 与编排侧 `ensureWorkspacePath` 同一口径（逐条一致）：
@@ -122,12 +133,12 @@ base = poll 时上报的 `X-Observability-Url`（默认 `http://127.0.0.1:17890/
 | 401 | `unauthorized` | 缺少或错误 Bearer |
 | 403 | `workspace_files_disabled` | 工作区文件面未开启 |
 | 403 | `file_permission_denied` | 运行用户无读权限或无创建权限（含只读文件系统） |
-| 404 | `file_not_found` | 列目录/读文本目标不存在、父组件不是目录、符号链接断链/环 |
+| 404 | `file_not_found` | 列目录/读文本/读图片目标不存在、父组件不是目录、符号链接断链/环 |
 | 404 | `parent_not_found` | 建目录时父目录不存在/不是目录/父路径成环 |
 | 405 | `method_not_allowed` | 方法不匹配 |
 | 409 | `path_exists` | 建目录时目标已存在 |
-| 413 | `payload_too_large` | `W-03` 请求体超过 8192 字节 |
-| 415 | `unsupported_file` | 目标类型不支持（读非普通文件、列非目录） |
+| 413 | `payload_too_large` | `W-03` 请求体超过 8192 字节；`W-04` 图片超过 8 MiB（`details={limit:"preview_image_bytes",maxBytes:8388608}`） |
+| 415 | `unsupported_file` | 目标类型不支持（读非普通文件、列非目录）；`W-04` 图片魔数不符（`details={reason:"unsupported_image_format"}`） |
 | 404 | `not_found` | base 之外的路径或未知 `/workspace/*` 子路径 |
 | 500 | `internal` | 未分类错误；不返回路径或系统错误详情 |
 
@@ -148,10 +159,10 @@ client 保持**原始**限制：目录 2000 条、文本 1 MiB、请求体 8192 
 
 ## 7 与既有契约的关系
 
-- `O-01`–`O-11` 的端点、路径、字段与只读语义不变；health 增加派生字段 `workspaceFilesEnabled`（加法）。
+- `O-01`–`O-12` 的端点、路径、字段与只读语义不变；health 增加派生字段 `workspaceFilesEnabled`（加法）。`O-12` 与 `W-04` 共用图片规则，不改变 `O-09`/`O-10` 与 `W-01`–`W-03`。
 - 观测面与工作区文件面共享 HTTP 服务、base、Bearer 与错误信封；`W-01`–`W-03` 的 POST 不改变观测面全部 GET 的承诺。
 - 运行文件面 `O-09`/`O-10` 仍限制在 run 的 task-space/workspace 根内；工作区文件面不做根约束，二者实现分离。
-- 本面不改变 `executor-http-v3` 的协议版本；只在 poll 增加可选的 `workspace-files` 能力 token，且只在观测面 HTTP 启动成功后声明。
+- 本面不改变 `executor-http-v3` 的协议版本；只在 poll 增加可选能力 token：`workspace-files` 按本面开关声明，`file-preview-images` 在观测面 HTTP 启动成功后声明。
 
 ## 8 验收与测试
 
@@ -165,12 +176,16 @@ client 保持**原始**限制：目录 2000 条、文本 1 MiB、请求体 8192 
 | HTTP 路由、完整 URL、方法、请求体边界、鉴权、health | §1–§3、§5 | `TC-WSF-101`–`104`、`tests/components/observer/workspace.test.ts` |
 | 组合根装配（开关开启后经 HTTP 可访问） | §2 | `tests/components/cli/observer-setup.test.ts` |
 | 真实 serve 的 poll 能力头 | §2 | `tests/scenarios/v3-serve.test.ts` |
-| 回归 | O-01–O-11、运行文件面 | 现有测试全绿 |
+| 图片魔数/白名单/8 MiB 上限 | 共享图片规则 | `TC-IMG-001`–`003`、`tests/components/shared/image.test.ts` |
+| `W-04` 六种图片、响应头、符号链接、魔数伪装、限额、权限 | §3.4 | `TC-IMG-004`/`005`、`TC-IMG-102`/`104`/`106`、`tests/components/observer/image.test.ts` |
+| `file-preview-images` 能力声明 | §2 | `TC-IMG-110`、`tests/components/cli/poll-capabilities.test.ts`、`tests/scenarios/v3-serve.test.ts` |
+| 回归 | O-01–O-12、运行文件面 | 现有测试全绿 |
 
 ## 9 非目标与已知限制
 
 - 不提供根白名单、路径收敛、访问审计内容、文件写入/删除/下载。
 - 非 UTF-8 文件名在 HTTP/JSON 层可能无法无损寻址；本版不额外放宽或编码。
 - 读取窗口之外的内容不参与二进制判定；大于 1 MiB 的文件只返回窗口内内容。
-- 5 秒超时由编排侧适配器控制；client 侧没有单请求取消或限流，慢文件系统/超大目录可能先超时。
+- 图片读取按普通文件大小先判上限，最多在内存中缓冲 8 MiB；不返回 `Range`/`ETag`/`Content-Disposition`，不缓存图片内容。
+- 5 秒超时由编排侧适配器控制；client 侧没有单请求取消或限流，慢文件系统/超大目录/并发图片请求可能先超时或占用内存。
 - 文件内容不落盘、不写日志。

@@ -3,7 +3,7 @@ layer: design
 module: execution-plane
 component: CMP-workspace
 status: active
-updated: 2026-12-19
+updated: 2026-12-23
 ---
 
 # CMP-workspace 组件规格
@@ -29,7 +29,7 @@ updated: 2026-12-19
   - 技能包内容与安装（`CMP-assets`）；
   - 仓库内容语义、产物解析；
   - session/进程管理；
-  - 任意路径的工作区文件面（`W-01`–`W-03`，由 `CMP-workspace-files` 提供）；本组件的路径约束仍只用于容器与运行文件。
+  - 任意路径的工作区文件面（`W-01`–`W-04`，由 `CMP-workspace-files` 提供）；本组件的路径约束仍只用于容器与运行文件。
 - **变化轴**：容器布局校验（普通容器 / git 超项目）、清理策略、路径约束。
 - **删除测试**：删掉后路径约束会散进 assets 与 runtime——真边界。
 
@@ -220,3 +220,11 @@ interface WorkspaceAdmin {
 - 二进制/非法 UTF-8 返回 `content=null,binary=true`；目录/符号链接当文件读返回 `unsupported_file`。
 - 不写、不缓存、不做一致性快照；读操作异步，单请求不阻塞 poll/SSE。
 - 验证：`tests/components/observer/files.test.ts`。
+
+## 图片原始字节（2026-12-23）
+
+- `WorkspaceFileReader.readImage({root, rootPath, path})` 供 `O-12`：复用 `resolveInside` 的相对路径校验与 realpath 越界检查；run 文件面目标为符号链接、目录或其它非普通文件一律 `415 unsupported_file`；缺失 `404 file_not_found`；无读权限 `403 file_permission_denied`。
+- 打开后用 `fstat` 复核普通文件与上限；最多 8 MiB，超限抛 `413 payload_too_large` 并带 `details={limit:"preview_image_bytes",maxBytes:8388608}`；读取后按共享魔数规则判定 MIME，不识别抛 `415` 并带 `details={reason:"unsupported_image_format"}`。
+- 白名单、上限与魔数规则来自 `src/components/shared/image.ts`；`O-10` 的文本/二进制读取语义不变。
+- 不写、不缓存、不写日志；只返回当次读取的 `mediaType` 与字节。
+- 验证：`tests/components/observer/files.test.ts`（`TC-IMG-006`/`007`）、`tests/components/shared/image.test.ts`。

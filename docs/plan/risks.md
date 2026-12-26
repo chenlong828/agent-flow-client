@@ -2,7 +2,7 @@
 layer: plan
 module: global
 status: current
-updated: 2026-12-19
+updated: 2026-12-23
 ---
 
 # 风险
@@ -37,3 +37,4 @@ updated: 2026-12-19
 | 会话日志超过 `maxSessionLogBytes`（v3） | 日志被 `413` 拒绝后没有日志，结果被 `409 session_log_missing` 拒绝，任务卡住不结算 | 本期按原样打包上传、不做截断/分包（2026-11-12 决策）；发生即人工处理；后续版本评估提高上限或分包 |
 | 工作区文件面暴露任意可读路径（2026-12-19） | 能调用 client HTTP 面（或编排侧管理 API）的人可读取运行用户可读的任意文件，包括 home 外与符号链接目标；还可创建一级目录 | 默认关闭，显式 `[observability.http].workspace_files_enabled=true` 才启用并声明能力；复用 Bearer/loopback（token 为空仅 loopback 监听）；不设文件写入/删除/下载；不记录文件内容；仅在受控环境开启 |
 | 工作区文件面 JSON 转义放大超出编排侧 2 MiB 上限（2026-12-19） | 合法 1 MiB 文本（转义后最大约 6.29 MiB）或 2000 条控制字符文件名（约 3.23 MiB）会被编排侧适配器判为非法/502 | 已收敛（2026-12-19）：编排侧默认 JSON 响应上限提高到 8 MiB（提交 `db0a26b`），`options.maxJsonBytes` 可覆盖；client 只按原始上限实现（2000 条/1 MiB）；若消费方把上限降到 8 MiB 以下仍会失败。见 `docs/works/2026-12-19-workspace-files/contract-diff.md` §0 |
+| 图片原始字节读取的暴露面与内存占用（2026-12-23） | `O-12` 让可访问观测 HTTP 的人读取 run 根内图片；`W-04` 让工作区文件面开启者可读取任意可读图片；每个图片请求最多占用 8 MiB 缓冲，HTTP 面没有并发/限流 | `O-12` 随观测 HTTP 开启，沿用 Bearer/loopback 限制；`W-04` 仍在默认关闭的 `workspace_files_enabled` 门内；只读白名单图片、不落盘、不记录内容；8 MiB 硬上限；`file-preview-images` 能力供编排侧门禁；流式/限流如需要另立决策 |
