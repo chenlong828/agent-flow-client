@@ -3,12 +3,12 @@ layer: design
 module: execution-plane
 component: CMP-signal
 status: active
-updated: 2026-11-19
+updated: 2026-12-26
 ---
 
 # CMP-signal 组件规格（v1）
 
-> 状态：`active`（2026-11-18，P1 结构决策后落地；2026-11-19 扩为多契约：一次 attempt 一个 server、每个契约一个工具）。上游：[`architecture.md`](../../architecture.md) §4/§7、[`executor-http-v3.md`](../../contracts/executor-http-v3.md) `C-13`/`C-15`、提案 [`2026-11-18-review-verdict-mcp`](../../../works/2026-11-18-mcp-signal-feedback/review.md)、review 应急确认提案 [`client-implementation-proposal.md`](../../../../agent-flow-orchaster/docs/works/2026-11-19-confirm-channel-escalation/client-implementation-proposal.md)。
+> 状态：`active`（2026-11-18，P1 结构决策后落地；2026-11-19 扩为多契约：一次 attempt 一个 server、每个契约一个工具）。上游：[`architecture.md`](../../architecture.md) §4/§7、[`executor-http-v3.md`](../../contracts/executor-http-v3.md) `C-13`/`C-15`、提案 [`2026-11-18-review-verdict-mcp`](../../../works/2026-11-18-mcp-signal-feedback/review.md)、review 应急确认提案 [`client-implementation-proposal.md`](../../../../../agent-flow-orchaster/docs/works/2026-11-19-confirm-channel-escalation/client-implementation-proposal.md)。
 
 ## 1 职责与边界
 

@@ -2,7 +2,7 @@
 layer: design
 module: global
 status: current
-updated: 2026-12-23
+updated: 2026-12-26
 ---
 
 # 场景 UC → 测试矩阵（executor contract v3）
@@ -96,7 +96,7 @@ updated: 2026-12-23
 
 ## 6. 图片原始字节专项（`client-observability-v1` O-12 / `client-workspace-files-v1` W-04，2026-12-23）
 
-来源：编排侧 `REQ-0012` 转交的 [`client-proposal.md`](../../../../agent-flow-orchaster/docs/works/2026-12-23-image-preview/client-proposal.md)；client 侧契约与验收见 [`client-observability-v1`](contracts/client-observability-v1.md) §11.1、[`client-workspace-files-v1`](contracts/client-workspace-files-v1.md) §3.4，工序 [`2026-12-23-image-preview`](../works/2026-12-23-image-preview/brief.md)。
+来源：编排侧 `REQ-0012` 转交的 [`client-proposal.md`](../../../agent-flow-orchaster/docs/works/2026-12-23-image-preview/client-proposal.md)；client 侧契约与验收见 [`client-observability-v1`](contracts/client-observability-v1.md) §11.1、[`client-workspace-files-v1`](contracts/client-workspace-files-v1.md) §3.4，工序 [`2026-12-23-image-preview`](../works/2026-12-23-image-preview/brief.md)。
 
 | 能力 | 主责组件 | 测试文件 | 测试 ID | 状态 |
 |---|---|---|---|---|

@@ -1,110 +1,128 @@
 # agent-flow-client
 
-AgentFlow 执行面客户端：在本机准备实例工作区、技能与 DSH 运行时，执行调度器下发的节点，并回传少量结果。
+AgentFlow 的执行面客户端。它以一个 Bun + TypeScript 进程运行在本机，领取调度器下发的节点，在预置工作区中装配技能、启动 DSH 会话、执行任务，并回传结果、会话日志与运行归档。
 
-## 当前状态
+调度器的编排决策不属于本仓库；client 只负责把已下发的节点可靠地执行出来，并暴露受控的观测与文件访问入口。
 
-已按执行面契约 **v3**（五端点、task-space、会话日志、运行归档、协议 3）实现；联调待调度器侧（见 `docs/works/2026-11-12-contract-v3-handoff/`）。当前可用能力：
+## 能力
 
-- `serve`：常驻 `poll` 循环，取任务、执行、先传会话日志再报结果，收 `stop`/`cancelInstances`/`archiveRequests`；
-- run 初始资料：poll 声明 `X-Executor-Capabilities: run-inputs`，按 `runId` 拉取图片、校验 SHA-256 并写入 `<task-space>/inputs/`（旧服务端无该端点时按无资料继续）；
-- `run --request`：本地单任务，stdout 输出 `TaskResult` JSON；
-- `doctor`：配置、DSH、凭据、容器与残留检查；
-- `version`：client 版本与 ACP/DSH 基线。
+| 能力 | 说明 |
+|---|---|
+| 调度器接入 | 按执行面契约 v3 长轮询领取任务，上报 `running[]`/`finished[]`，接收 `stop`、`cancelInstances` 与 `archiveRequests`。 |
+| 本地执行 | `serve` 常驻执行与 `run --request` 单次执行共用同一执行内核；单任务输出 `TaskResult` JSON。 |
+| 运行环境 | 校验预置工作区、创建 task-space、启动 DSH、建立 ACP session、按任务安装技能集，并支持超时、取消和空闲看门狗。 |
+| 可靠交付 | 结果先落本地 journal 再上报；会话日志先于结果上传；未确认的结果会补报；崩溃后清理孤儿进程并等待调度器重派。 |
+| 技能与隔离 | 技能按任务整体替换，不叠加；DSH 使用独立 `DSH_HOME`，默认不触碰用户 `~/.dsh`。 |
+| 初始资料 | 按 `runId` 拉取调度器提供的图片资料，校验 SHA-256 后写入 task-space 的 `inputs/`。 |
+| 会话日志与归档 | 上传本次尝试的 ACP 事件流（gzip JSONL，允许空日志），并按归档请求在后台打包上传 task-space。 |
+| 结构化信号 | 通过任务级 MCP 工具接收 `review_verdict` 与 `confirmation_request`，随成功结果回传；支持续跑同一 session。 |
+| 只读观测面 | `O-01`–`O-12`：健康检查、attempt 与日志、session 事件与 SSE、运行文件、图片原始字节。 |
+| 工作区文件面 | 默认关闭。可列目录、读文本、读图片、创建一级目录；与观测面共用 HTTP 服务、鉴权和错误信封。 |
+| 自检与排障 | `doctor` 检查配置、DSH、凭据、工作区与残留；`signals` 查看任务的结构化信号。 |
 
-契约权威：[docs/design/contracts/executor-http-v3.md](docs/design/contracts/executor-http-v3.md)；里程碑见 [docs/plan/roadmap.md](docs/plan/roadmap.md)。真实调度器联调与 S3（凭据/打包/平台）仍待推进。
+## 命令
+
+```bash
+bun run src/cli.ts serve      # 常驻：领取并执行调度器下发的任务
+bun run src/cli.ts run --request <task.json>
+bun run src/cli.ts doctor
+bun run src/cli.ts signals --task <taskId> [--attempt n] [--json]
+bun run src/cli.ts version --json
+```
+
+`serve` 需要配置 `[scheduler].url`；`run` 用于本地单任务验证。`run` 的 stdout 只输出 `TaskResult` JSON，日志写到 stderr。
+
+退出码：`0` 成功，`1` 单次执行得到非成功结果，`2` 用法或配置错误，`3` 鉴权或协议不兼容，`4` DSH/运行时错误，`5` 工作区或资产错误，`6` 调度器不可达，`130`/`143` 收到 SIGINT/SIGTERM。
 
 ## 快速开始
 
-需要系统 Bun（1.4.4+）：
+需要 Bun 1.4+，以及可用的 DSH 入口。默认 DSH 基线为 `0.2.2-alpha.2`，可通过 `DSH_BIN` 指定其他入口。
 
 ```bash
-bun --version
+export PATH="$HOME/.bun/bin:$PATH"
 bun install
 bun run src/cli.ts --help
 bun test
 bun run typecheck
 ```
 
-Bun 已安装在 `~/.bun/bin` 并加入 `PATH`；项目不携带本地 Bun。
-
-模型端点不在仓库内：运行 `run` / `serve` 前用环境变量提供，缺省会直接报 `config_invalid`（不要在仓库里写真实地址）：
+执行任务前，由运行环境提供模型端点、凭据和 DSH 入口。密钥只放在本机环境或凭据文件，不要写进仓库：
 
 ```bash
-export AF_LLM_BASE_URL=<OpenAI 兼容端点>/v1   # 例如 http://<llm-gateway>:<port>/v1
+export DSH_BIN=/path/to/dsh
+export AF_LLM_BASE_URL=https://llm.example.com/v1
 export HUNDSUN_PUBLIC_API_KEY=<密钥>
+export AF_SCHEDULER_TOKEN=<可选：调度器 Bearer token>
 ```
 
-## 与调度器联调
-
-`serve` 按 executor contract v3 对接五个端点：`POST /api/v1/executor/poll`、`POST /api/v1/executor/tasks/{taskId}/result`、`GET /api/v1/executor/skill-packages/{packageId}`、`POST /api/v1/executor/tasks/{taskId}/session-log`、`POST /api/v1/executor/runs/{runId}/archive`；另有加法端点 `GET /api/v1/executor/runs/{runId}/inputs` 与 `GET /api/v1/executor/runs/{runId}/inputs/{inputId}`（初始资料，2026-11-19）。
-
-开发期自报身份（调度器 `EXECUTOR_AUTH=off`，默认）：`.config` 里给一个稳定的 `[scheduler] client_id`（或用 `AF_CLIENT_ID` 覆盖），client 会在五个端点统一带 `X-Client-Id`；调度器首次见到该值就自动登记节点，不需要先建 Harness 资产、不需要 `API-41`、不需要 token。`client_id` 必须跨重启稳定，缺省取本机 `hostname()`；非 loopback 且无 token 时还需 `allow_unauthenticated = true`：
+配置文件默认是仓库根目录下的 `.config`（TOML）。最小示例：
 
 ```toml
 [scheduler]
-url = "https://sched.example.com"
-client_id = "local-mac-01"
-# 开发期放开「非 loopback + 无 token」；生产回补时删掉并改用 token
-allow_unauthenticated = true
+url = "https://scheduler.example.com"
+client_id = "local-01"          # 跨重启稳定；也可用 AF_CLIENT_ID 覆盖
+
+[acp]
+permission = "deny"             # ACP 权限请求默认拒绝，按需设为 allow
+
+[state]
+root = ".agent-flow-client"     # journal、日志与观测数据的本地目录
+
+[capacity]
+max_concurrent = 4
 ```
 
-`doctor` 会列出 `scheduler.client_id` 的取值与来源，并在无 token 时提示当前身份方式。`EXECUTOR_AUTH=on` 后 `X-Client-Id` 被服务端忽略，client 继续用 `Bearer`，两者可共存。
-
-本机自测可直接用桩调度器：
+拿到一个预置好的工作区容器后，先自检再启动：
 
 ```bash
-# 1. 准备任务 JSON（TaskRequest）与配置文件（[scheduler] url/token、[capacity] max_concurrent）
-# 2. 启动桩（端口固定、首份结果为准、--stop-after N 在收到 N 份结果后下发 stop）
-bun run scripts/mock-scheduler.ts --token dev-token --task ./task.json --port 17999 --stop-after 1
-# 3. 另一个终端启动 client
-DSH_BIN=/path/to/dsh bun run src/cli.ts serve --config /path/to/.config
+bun run src/cli.ts doctor --workspace /path/to/workspace
+bun run src/cli.ts serve
 ```
 
-联调期间不想占终端，可用 `scripts/serve-bg.ts` 把 `serve` 放后台托管（pid 文件、日志、优雅停止）：
+工作区仓储、`.git` 与 task-space 由准备阶段提供，client 不 clone、不检出、不执行 git 命令。调度器地址与身份校验：生产环境使用 HTTPS + Bearer token；开发期调度器关闭鉴权时，可使用稳定的 `client_id` 自报身份。不要把真实地址、token 或密钥提交到本仓库。
 
-```bash
-bun run scripts/serve-bg.ts start --config /path/to/.config
-bun run scripts/serve-bg.ts status
-bun run scripts/serve-bg.ts logs --follow
-bun run scripts/serve-bg.ts stop
+## 观测与文件访问
+
+`serve` 在 `[observability.http]` 下启动本地 HTTP 服务，默认监听 `127.0.0.1:17890`，路径前缀为 `/api/v1/observability`。观测面全部为只读查询或 SSE；服务绑定到非 loopback 地址时必须配置 token（`[observability.http].token` 或 `[scheduler].token`），否则启动时直接拒绝。原始会话内容（raw）可通过 `raw_enabled` 关闭，数据默认保留 7 天、总量上限 1 GiB。
+
+工作区文件面默认关闭，需显式开启：
+
+```toml
+[observability.http]
+enabled = true
+workspace_files_enabled = true
 ```
 
-把 client 当桩、由调度器侧来调它时（例如开发 `agent-flow-orchaster`），加 `--supervise` 让它在异常退出后自动拉起：
-
-```bash
-bun run scripts/serve-bg.ts start --supervise --config /path/to/.config
-bun run scripts/serve-bg.ts status   # 监督模式会显示 serve pid、重启次数、最近退出码
-```
-
-`serve` 以 0/130/143 退出视为正常停止；其余退出码按 1s→30s 退避重启；连续 5 次在启动后 3s 内退出（配置/DSH 入口这类确定性错误）则放弃并记录原因。监督事件写在 `<state.root>/logs/supervise.out`。
-
-本机调试用 `scripts/serve-dev.sh`（系统终端里执行，包装了 `start --dev`）：
-
-```bash
-./scripts/serve-dev.sh            # 起一次；serve 被任何方式杀掉都会自动拉起
-./scripts/serve-dev.sh status
-./scripts/serve-dev.sh reload     # 改完代码立即重启（等价于杀掉 serve）
-./scripts/serve-dev.sh stop
-```
-
-启动必须在系统终端里做（DSH 会话里启动会继承文件沙箱，容器目录写入报 `EPERM`），完整规则见 `AGENTS.md`「本机联调」。
-
-pid 在 `<state.root>/run/serve.pid`，stdout/stderr 在 `<state.root>/logs/serve.out`（结构化日志仍是 `client.jsonl`）。shell 里已导出 `DSH_HOME` 时（例如在 DSH 会话内）先 `env -u DSH_HOME` 再启动，否则它会覆盖配置里的 `[acp].dsh_home`，client 会拒绝 `~/.dsh`。
-
-`serve` 的日志在 `state/logs/client.jsonl`，任务状态在 `state/journal.jsonl`；`stop` 或 SIGINT/SIGTERM 会收口在跑任务后退出。
+开启后，具有观测面访问权限的调用方可以按运行用户的权限读取任意绝对路径的目录列表、文本和图片，并创建一级目录。该面没有路径白名单，不应暴露给不可信网络。契约与边界见 [`client-observability-v1.md`](docs/design/contracts/client-observability-v1.md) 与 [`client-workspace-files-v1.md`](docs/design/contracts/client-workspace-files-v1.md)。
 
 ## 文档
 
-先读 [docs/README.md](docs/README.md)。上游边界与职责设计在 `../agent-flow-orchaster/docs/works/2026-11-03-client-boundary/`。
+从 [docs/README.md](docs/README.md) 进入文档导航。最常用的入口：
+
+- [系统架构](docs/design/architecture.md)：组件、主流程、关键不变量与数据所有权；
+- [执行面契约 v3](docs/design/contracts/executor-http-v3.md)：调度器与 client 的字段级契约；
+- [只读观测面](docs/design/contracts/client-observability-v1.md) 与 [工作区文件面](docs/design/contracts/client-workspace-files-v1.md)；
+- [路线图](docs/plan/roadmap.md) 与 [开放问题](docs/plan/open-questions.md)；
+- [组件规格](docs/design/components/) 与 [测试矩阵](docs/design/test-matrix.md)。
 
 ## 目录
 
-- `src/`：CLI 与后续执行内核
-- `tests/`：测试
-- `docs/`：需求、计划、设计、工序、历史（五态分离）
-- `.agents/skills/`：本项目使用的开发技能
+```text
+src/      CLI 与执行内核（components/ 按组件划分）
+tests/    单元、组件与场景测试
+scripts/  桩调度器、后台托管与开发辅助脚本
+docs/     需求、计划、设计、工序与历史
+```
 
 ## 边界
 
-本仓库只做执行面：不做编排决策、不读调度器数据库、不上传产物、不改 DSH。跨项目只按 HTTP 契约交互。
+本仓库只做执行面：不做编排决策，不读调度器数据库，不修改 DSH，不提供界面。执行控制只由 client 主动请求调度器；调度器主动调用 client 的只有观测与工作区文件 HTTP 面，它们不承接任务控制。跨边界上传的内容限于契约规定的结果、会话日志与 task-space 归档。
+
+## 验证
+
+```bash
+bun test
+bun run typecheck
+bun run docs:check
+bun run check          # 以上检查加上质量门禁
+```
