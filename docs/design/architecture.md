@@ -2,7 +2,7 @@
 layer: design
 module: global
 status: current
-updated: 2026-12-26
+updated: 2026-12-27
 ---
 
 # 执行面客户端架构
@@ -27,7 +27,7 @@ updated: 2026-12-26
 |---|---|
 | 进程 | 一个 client 进程；`serve` 常驻，`run` 单次；两者共享执行内核。 |
 | 实例 | 一个已登记的工作区执行上下文，对应一个 DSH 进程；同一实例的多个任务可并发，共享容器与同一技能集。 |
-| 任务 | 一次 `taskId` 执行对应一次尝试与一个 session。续跑（`resumeSessionId`）是同一 `taskId` 的新尝试，用 `session/resume` 复用指定 session。 |
+| 任务 | 一次 `taskId` 执行对应一次尝试与一个 session。续跑（`resumeSessionId`）是同一 `taskId` 的新尝试，用 `session/resume` 复用指定 session；缺省 `resumeSessionId` 一律新建 session（回退重入按节点配置重置上下文时编排侧也省略该字段，client 按普通新建处理）。 |
 | 工作区 | 一个**容器**，准备阶段预置，可含 0..N 个带 `.git` 的仓库；根自身可以是 git 超级项目；任务共享，产物默认保留。 |
 | task-space | 每次运行独立的工作目录，位于工作区内；由调度器下发路径，client 只校验与创建，不推导。任务资料与归档都以它为界。 |
 | 技能 | 任务级集合；安装在容器根 `.dsh/skills/<name>/SKILL.md`；整组替换、按 digest 幂等、同容器安装串行。 |
@@ -97,7 +97,7 @@ updated: 2026-12-26
 - `review_verdict`：review 节点的结构化判决；
 - `confirmation_request`：执行中的临时确认点。
 
-client 采集到的合法信号只伴随 `status=succeeded` 的 `TaskResult.signals` 回传；失败、超时和取消不带信号。确认点不是阻塞：调度器用同一 `taskId` 的新 attempt 下发 `resumeSessionId`，client 通过 `session/resume` 继续同一 session。信号契约细节见 [`contracts/executor-http-v3.md`](contracts/executor-http-v3.md) 的 `C-13`/`C-15`。
+client 采集到的合法信号只伴随 `status=succeeded` 的 `TaskResult.signals` 回传；失败、超时和取消不带信号。确认点不是阻塞：调度器用同一 `taskId` 的新 attempt 下发 `resumeSessionId`，client 通过 `session/resume` 继续同一 session。缺省 `resumeSessionId` 即新建 session；回退重入按节点配置重置上下文时编排侧也省略该字段，client 走普通新建 session 路径（无额外分支、不清空 task-space）。信号契约细节见 [`contracts/executor-http-v3.md`](contracts/executor-http-v3.md) 的 `C-13`/`C-15`。
 
 ## 4. 组件与分层
 
@@ -156,7 +156,7 @@ client 采集到的合法信号只伴随 `status=succeeded` 的 `TaskResult.sign
 1. **领取**：`poll` 长轮询返回 `tasks[]`；client 先把任务登记为 in-flight，再发起下一轮 `poll`。
 2. **准备 task-space**：校验 `taskSpacePath` 位于 `workspacePath` 之下并创建目录；若任务带 `runId`，拉取初始资料并写入 `<task-space>/inputs/`。
 3. **准备实例**：`CMP-workspace` 校验预置容器；`CMP-runtime` 确保实例 DSH 进程可用。
-4. **建立 session**：普通尝试调用 `session/new`，cwd 固定为容器根；续跑用 `session/resume` 复用指定 session。
+4. **建立 session**：`resumeSessionId` 缺省时调用 `session/new`（普通尝试与回退重入重置上下文均如此），cwd 固定为容器根；存在时用 `session/resume` 复用指定 session。
 5. **刷技能**：`CMP-assets` 拉取并校验技能包，按技能名归位后原子替换容器根 `.dsh/skills`；同 digest 短路，失败回滚且不 prompt。
 6. **执行**：下发 prompt，消费 ACP 事件；强制执行 `timeoutMs` 与可选的 idle 看门狗；事件按尝试持久化。
 7. **结算**：`CMP-result` 组装 `TaskResult`；结果先写入 journal 为 `settled`，再确保会话日志已上传，然后调用 `reportResult`。`accepted=true` 后记 `reported`；未确认前留在 `finished[]`，重启后继续补报。
@@ -168,7 +168,7 @@ client 采集到的合法信号只伴随 `status=succeeded` 的 `TaskResult.sign
 ## 6. 关键不变量
 
 1. **at-least-once**：同一 `taskId` 可能被执行多次；调度器以第一份被接受的结果为准，client 不承诺 exactly-once。
-2. 普通任务每次尝试一个 session；只有携带 `resumeSessionId` 的续跑才复用指定 session。
+2. 普通任务每次尝试一个 session；只有携带 `resumeSessionId` 的续跑才复用指定 session。缺省 `resumeSessionId` 即新建 session（含回退重入按节点配置重置上下文的节点任务，client 无额外分支）。
 3. 先装技能再 prompt；技能刷新是整组替换而不是叠加；失败不留下半套。
 4. 同一容器上并发任务由调度器保证使用同一技能集 digest；client 只保证同容器安装临界区串行。
 5. 结果先落 journal（`settled`）再上报；未 accepted 前一直保留在 `finished[]`。

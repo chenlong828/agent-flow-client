@@ -3,7 +3,7 @@ layer: design
 module: execution-plane
 component: CMP-executor
 status: active
-updated: 2026-11-19
+updated: 2026-12-27
 ---
 
 # CMP-executor 组件规格（v3）
@@ -26,7 +26,7 @@ updated: 2026-11-19
 2a. 带 `runId` 且注入了 `RunInputPort` 时：`seedRunInputs`——`listRunInputs` → 逐张下载 → 校验 `sizeBytes`+`sha256` → `workspace.inputs.write` 原子落 `<task-space>/inputs/<name>`；已存在且大小相同跳过。列表 404（旧服务端）或无 `runId` 视为无资料；下载/校验/路径错误在 `ensureInstance` 之前抛出，结果 `failed`（`input_fetch_failed`/`input_checksum_mismatch`/`input_path_invalid`，均 `asset`）；磁盘/权限错误原样抛出归 `workspace`。
 3. `runtime.ensureInstance` → `recordOrphan`。
 4. 若任务带 `resultSignal` 或 `confirmation`：`signal.prepare`（建目录/config/`--check`，一次 attempt 一个 server、每个契约一个工具）→ 得到 `mcpServers`；`resultSignal` 不支持时记 `signal.disabled` 继续（整个 attempt 不挂 MCP），`confirmation` 不支持时只跳过它并记 `signal.partial`，`confirmation.kind` 非 `confirmation_request` 时按 `signal_prepare_failed` 失败。
-5. `runtime.newSession(cwd=容器根, {mcpServers})` → `journal.mark(running, {sessionId})`；挂载失败且 `error.data.details` 命中 `mcp-client(agentflow)` 时用**相同** `mcpServers` 重建一次，仍失败报 `failed(protocol, signal_mount_failed)`。
+5. 建立 session：`task.resumeSessionId` 缺省时调用 `runtime.newSession(cwd=容器根, {mcpServers})` 新建 session；存在时调用 `runtime.resumeSession(resumeSessionId, cwd=容器根, {mcpServers})` 续跑同一 session（cwd 必须与持久化一致，失败报 `protocol_error`，不退化为新建）。回退重入按节点配置重置上下文时由编排侧省略 `resumeSessionId`，client 走同一新建路径、无额外逻辑。随后 `journal.mark(running, {sessionId})`；挂载失败且 `error.data.details` 命中 `mcp-client(agentflow)` 时用**相同** `mcpServers` 重建一次，仍失败报 `failed(protocol, signal_mount_failed)`。
 6. `assets.install(task.skillSet, container)`：同 digest 短路；同容器安装由 assets 串行。
 7. `runtime.prompt(task.prompt, {signal, timeoutMs, idleTimeoutMs?, onEvent})`：`onEvent` 把原始 ACP 事件写入本次 attempt 的会话日志。
 8. prompt 结束**先 `signal.collect`（若启用）后关 session**；采集异常只记日志。
@@ -55,11 +55,11 @@ updated: 2026-11-19
 
 ## 4. 不变量
 
-1. 一个任务一个 session，不复用。
+1. 一次任务执行只使用一个 session，不复用其它任务的 session；跨尝试续跑仅由 `resumeSessionId` 显式指定（走 `session/resume`），缺省一律新建 session（含回退重入重置上下文时编排侧省略该字段的任务）。
 2. 未成功安装技能不得 prompt。
 3. 结果先落 journal（`settled`）再交给 CLI 上报。
 3a. 信号只在 `status=succeeded` 且采集到合法记录时进入 `TaskResult.signals`；采集异常不改变任务状态。`signals[]` 可同时含 `review_verdict` 与 `confirmation_request`，顺序按 `seq`。
-3b. 续跑（`resumeSessionId`）不预期再交确认点（`signal.not_expected`）；review 续跑仍预期交付 verdict，缺了记 `signal.missing`。
+3b. 续跑（`resumeSessionId`）不预期再交确认点（`signal.not_expected`）；review 续跑仍预期交付 verdict，缺了记 `signal.missing`。缺省 `resumeSessionId` 的新建路径（含回退重入重置上下文）按普通新任务采集信号，不标记为续跑。
 3c. 初始资料写入在 `ensureInstance` 之前完成；失败不拉起 DSH、不建 session。已存在且大小相同的文件不重复下载（同一 run 的重派/续跑幂等）。
 4. 同 `taskId` 至多一个在跑实例；重复调用返回同一结果 Promise。
 5. 取消/超时不等待 prompt 自然结算；结果 `cancelled`/`timeout`。
@@ -78,6 +78,7 @@ updated: 2026-11-19
 |---|---|---|
 | 正常 | 状态序列、技能、session 关闭 | `tests/components/executor/execute.test.ts` |
 | 并发 | 同 taskId 单飞；同实例多任务 | 同上、`tests/scenarios/v2-serve.test.ts` |
+| 会话 | 缺省新建 session；`resumeSessionId` 存在走 `session/resume` 且失败不降级；续跑信号归因 | `tests/components/executor/signal-flow.test.ts`、`execute.test.ts`、`tests/components/runtime/runtime.test.ts` |
 | 失败 | 技能失败不 prompt；超时；取消 | 同上 |
 | 结果 | 截断、分类 | `tests/components/result/result.test.ts` |
 

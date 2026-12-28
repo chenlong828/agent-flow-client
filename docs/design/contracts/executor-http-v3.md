@@ -2,7 +2,7 @@
 layer: design
 module: execution-plane
 status: current
-updated: 2026-12-23
+updated: 2026-12-27
 contract: executor-http-v3
 protocolVersion: 3
 supersedes: executor-http-v2
@@ -12,7 +12,7 @@ supersedes: executor-http-v2
 
 > 本文件是调度器仓库权威文件的同步副本：`agent-flow-orchaster/docs/design/contracts/executor-http-v3.md`（交接快照见 `docs/works/2026-11-12-contract-v3-handoff/`）；冲突时以调度器侧为准。
 > 状态：**现行契约**。`P-01`–`P-03` 已实现（2026-11-11）；`P-04`/`P-05`、`taskSpacePath`、归档电平字段随运行编排实现（`T-RUN-06`）。相对 v2 的差异见 §11。
-> 修订：2026-11-12 按 client 评审（`docs/works/2026-11-12-contract-v3-handoff/review.md`）修订 `B-01`–`B-04`、`D-01`–`D-09`；见 §11.4。2026-11-15 修订 `workspacePath` 前置条件，允许根自身是 git 仓库/超项目；见 §11.5。2026-11-19 增 `TaskRequest.confirmation`（review 应急确认）；见 §11.7。2026-12-19 增可选能力 `workspace-files`；见 §11.9。2026-12-23 增可选能力 `file-preview-images`；见 §11.10。
+> 修订：2026-11-12 按 client 评审（`docs/works/2026-11-12-contract-v3-handoff/review.md`）修订 `B-01`–`B-04`、`D-01`–`D-09`；见 §11.4。2026-11-15 修订 `workspacePath` 前置条件，允许根自身是 git 仓库/超项目；见 §11.5。2026-11-19 增 `TaskRequest.confirmation`（review 应急确认）；见 §11.7。2026-12-19 增可选能力 `workspace-files`；见 §11.9。2026-12-23 增可选能力 `file-preview-images`；见 §11.10。2026-12-27 澄清 `resumeSessionId` 缺省即新建 session、回退重入重置上下文可省略；见 §11.11。
 > v2 已由本版取代并归档：`docs/history/works/2026-11-12-contract-v3-handoff/executor-http-v2.md`，不再作为设计依据。v2 → v3 是开发期版本替换，不设兼容窗口、不保留双版本并行期。
 
 **端点**：`poll`（取任务 + 上报在跑状态 + 收停止/取消 + 收归档指令）、`result`（交结果）、`skill-packages`（取制品）、`session-log`（上传会话日志）、`run archive`（上传运行归档）。
@@ -51,7 +51,7 @@ v3 在此之上加两件事：**执行前有 task-space**（工作区内按 run 
 5. **日志先于结果**：`P-02` 到达时该 `taskId` 的当前 `attempt` 必须已有通过校验的会话日志，否则 `409 session_log_missing`，任务不结算、不重派。**允许 0 行的空日志**：在 session 建立前就失败（prompt 超限、workspace 校验失败、技能安装失败、`spawn_failed`、取消）的尝试，由 client 上传一份 0 行 gzip ndjson 再报结果。
 6. **task-space 隔离**：任务的所有读写限制在 `taskSpacePath` 与工作区内；task-space 路径由服务端拼接并下发，client **不拼接、不推断**，只做「绝对路径且在 `workspacePath` 之下」的校验。
 7. **信号只伴成功结果**：`TaskResult.signals` 只在 `status=succeeded` 且 client 采集到合法信号时出现；失败/超时/取消不带信号。信号是结果体的一部分，`message + signals` 共享 `maxResultBytes` 预算（`C-14`）。
-8. **确认点不是阻塞**：`confirmation_request` 随 `succeeded` 结果回传；续跑是执行面的普通任务（同一 taskId 的新 attempt，带 `resumeSessionId` + 同一 `sessionId`），不新增执行面端点、字段或协议版本。
+8. **确认点不是阻塞**：`confirmation_request` 随 `succeeded` 结果回传；续跑是执行面的普通任务（同一 taskId 的新 attempt，带 `resumeSessionId` + 同一 `sessionId`），不新增执行面端点、字段或协议版本。`resumeSessionId` 缺省即新建 session：普通首次执行如此，回退重入按节点配置重置上下文时由编排侧省略该字段，同样走新建路径。
 
 ### 1.1 明确放弃的保证
 
@@ -489,7 +489,7 @@ type TaskRequest = {
   skillSet: SkillSet;
   resultSignal?: ResultSignalContract; // 加法（C-13）；调度器视为 opaque JSON，纳入 S-05 稳定内容
   confirmation?: ResultSignalContract; // 加法（C-13）；review 额外挂载 confirm 工具，required=false
-  resumeSessionId?: string;            // 确认点或超时续跑：存在即 resume 该 session，不新建
+  resumeSessionId?: string;            // 确认点、超时续跑或回退重跑：存在即 resume 该 session，不新建；缺省即新建 session（含回退重入重置上下文时省略）
 };
 
 // C-13：由编排侧按节点生成；client 只认 version=1，kind ∈ {"review_verdict","confirmation_request"}
@@ -613,7 +613,7 @@ type ArchiveAck = {
 | `C-12` | 收到 `archiveRequests` 后**在后台**打包上传 `P-05`，不阻塞 poll；成功后在下一次 poll 的 `archivedRuns` 回报；失败可重试，本地 task 目录保留不删除 |
 | `C-13` | 收到 `resultSignal` 或 `confirmation` 时：为本次 attempt 建 `<stateRoot>/signals/<taskId>/<attempt>/`，以 `session/new.mcpServers` 挂载一个 `agentflow` stdio server；每个契约各对应一个工具，两个契约可在同一 server 上同时暴露。预检或挂载失败按 `signal_prepare_failed`/`signal_mount_failed` 上报失败，不降级、不回退消息。 |
 | `C-14` | `signals` 只在 `status=succeeded` 且采集到合法信号时出现，缺省不传空数组；`message + signals + JSON 开销 ≤ maxResultBytes`，`signals ≤ 16 KiB / 8 条`；整段超限时丢弃 `signals` 而不是截断 `reason`。 |
-| `C-15` | 每个契约的 `kind` 决定挂哪个工具：`review_verdict` → `mcp__agentflow__signal`，`confirmation_request` → `mcp__agentflow__confirm`。`resultSignal` 与可选的 `confirmation` 同时存在时，两个工具都要挂；`tools/list` 按契约暴露，`tools/call` 按工具名分派。采集到 `confirmation_request` 时随 `succeeded` 结果回传（含 `sessionId`）；`TaskRequest.resumeSessionId` 存在时用 `session/resume` 续跑该 session（cwd 必须与持久化一致、`mcpServers` 需重新传，不新建 session）；resume 失败按 `protocol_error` 上报，不退化为新建。 |
+| `C-15` | 每个契约的 `kind` 决定挂哪个工具：`review_verdict` → `mcp__agentflow__signal`，`confirmation_request` → `mcp__agentflow__confirm`。`resultSignal` 与可选的 `confirmation` 同时存在时，两个工具都要挂；`tools/list` 按契约暴露，`tools/call` 按工具名分派。采集到 `confirmation_request` 时随 `succeeded` 结果回传（含 `sessionId`）；`TaskRequest.resumeSessionId` 存在时（确认点、回退重跑或超时续跑）用 `session/resume` 续跑该 session（cwd 必须与持久化一致、`mcpServers` 需重新传，不新建 session）；resume 失败按 `protocol_error` 上报，不退化为新建。`resumeSessionId` 缺省时新建 session；回退重入按节点配置重置上下文时由编排侧省略该字段，同样走新建路径，不新增字段/端点/版本。 |
 | `C-16` | 观测面启用时在 poll 带 `X-Observability-Url`；观测面不可用/未启用不影响任务执行与结果上报 |
 | `C-17` | 收到 `runId` 时持久化 run→workspace/task-space 映射，并在 session meta 关联 run/node/task/attempt；映射失败不阻塞任务 |
 | `C-18` | poll 带 `X-Executor-Capabilities: run-inputs`；只有该头被服务端记录后，run 才可能带初始资料下发 |
@@ -694,10 +694,10 @@ type ArchiveAck = {
 | 错误码 | `session_log_missing`、`run_not_found`、`invalid_state`、`invalid_archive` |
 | 结果 `error.code` 约定值 | `session_log_too_large`；归档超限记 `archive_too_large`（`archive_state`，不进结果体） |
 | 常量 | `maxSessionLogBytes`、`maxArchiveBytes`、`maxArchiveEntries`、`maxArchiveUncompressedBytes` |
-| 承诺 | `C-10`（task-space）、`C-11`（日志先于结果 + 空日志）、`C-12`（后台归档）、`C-13`（结果信号与 MCP 挂载）、`C-14`（signals 出现条件与预算）、`C-15`（确认点与 session 续跑）、`C-16`（观测面地址自报）、`C-17`（run 与会话关联） |
+| 承诺 | `C-10`（task-space）、`C-11`（日志先于结果 + 空日志）、`C-12`（后台归档）、`C-13`（结果信号与 MCP 挂载）、`C-14`（signals 出现条件与预算）、`C-15`（确认点、回退重跑与 session 续跑/缺省新建）、`C-16`（观测面地址自报）、`C-17`（run 与会话关联） |
 | `TaskRequest.resultSignal` | 可选；review 节点由 `CMP-run` 下发；调度器视为 opaque JSON 持久化并透传，纳入 `S-05` 稳定内容；上限 8 KiB（`validateDraft`） |
 | `TaskRequest.confirmation` | 可选；review 节点额外挂载 `mcp__agentflow__confirm`，`kind=confirmation_request`、`required=false`；与 `resultSignal` 一起冻结、一起透传，纳入 `S-05`；上限 8 KiB（`validateDraft`） |
-| `TaskRequest.resumeSessionId` | 可选；确认点或超时续跑：存在时 client 用 `session/resume` 续跑同一 session，不再新建 |
+| `TaskRequest.resumeSessionId` | 可选；确认点、超时续跑或回退重跑：存在时 client 用 `session/resume` 续跑同一 session，不再新建；缺省即新建 session（回退重入按节点配置重置上下文时编排侧省略该字段） |
 | `TaskResult.signals` | 可选；`succeeded` 且采集到合法信号时出现；与 `message` 共享 `maxResultBytes` 预算 |
 | `TaskSignal.kind` | v1 两个取值：`review_verdict`、`confirmation_request` |
 | 常量 | `maxSignalsPerResult`、`maxSignalBytes`、`maxSignalReasonBytes`、`maxSignalEvidenceItems`、`maxSignalEvidenceEntryBytes` |
@@ -786,6 +786,15 @@ type ArchiveAck = {
 |---|---|
 | `K-03` | poll 能力头可追加 `file-preview-images`：只要观测面 HTTP 启动成功就声明，与 `workspace_files_enabled` 无关；表示 client 已实现 `O-12`/`W-04` 图片原始字节读取；不升协议版本 |
 | `K-04` | 图片端点、共享图片规则与错误 `details` 见 [`client-observability-v1`](client-observability-v1.md) §11.1 与 [`client-workspace-files-v1`](client-workspace-files-v1.md) §3.4；本契约不新增执行面端点 |
+
+### 11.11 2026-12-27 澄清（`resumeSessionId` 缺省新建与回退重入重置）
+
+| 编号 | 修订 |
+|---|---|
+| `L-01` | 明确 `TaskRequest.resumeSessionId` 缺省即新建 session、存在才 `session/resume` 续跑且失败不退化为新建；回退重入节点配置重置上下文（`resetContextOnReentry=true`）时由编排侧省略该字段，client 走普通新建 session 路径 |
+| `L-02` | 不新增/修改字段、端点或协议版本；确认点续跑、超时续跑与默认回退续跑语义不变 |
+
+以上为既有语义澄清，无 wire 字段增删或必填性变化，不升协议版本。
 
 ## 12 待定与已接受风险
 
