@@ -27,6 +27,8 @@ export async function setupObserver(input: {
   stateRoot: string;
   runs: RunRegistryPort & { count?(): Promise<number> };
   logger: Logger;
+  dshHome?: string;
+  sessionActive?: (sessionId: string) => boolean;
 }): Promise<ObserverSetup> {
   const health = new ObserverHealth();
   const attempts = new FileAttemptStore({ stateRoot: input.stateRoot, health });
@@ -36,6 +38,7 @@ export async function setupObserver(input: {
 
   let handle: ObserverHandle | undefined;
   let cleanup: (() => void) | undefined;
+  const dshHome = input.dshHome ?? input.config.acp?.dshHome;
   try {
     handle = startObserverServer({
       config: input.config.observability,
@@ -48,6 +51,8 @@ export async function setupObserver(input: {
         ? { workspaceFiles: new AbsoluteWorkspaceFiles() }
         : {}),
       archive: new FileSessionArchive({ stateRoot: input.stateRoot }),
+      ...(dshHome === undefined ? {} : { dshHome }),
+      ...(input.sessionActive === undefined ? {} : { sessionActive: input.sessionActive }),
       health,
       logger: (event, detail) =>
         input.logger.log({ level: "info", event, ...(detail === undefined ? {} : { msg: JSON.stringify(detail) }) }),

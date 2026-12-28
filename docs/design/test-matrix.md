@@ -2,7 +2,7 @@
 layer: design
 module: global
 status: current
-updated: 2026-12-26
+updated: 2026-12-27
 ---
 
 # 场景 UC → 测试矩阵（executor contract v3）
@@ -106,3 +106,20 @@ updated: 2026-12-26
 | `O-12`/`W-04` HTTP 契约：响应头、字节、鉴权/方法、run 状态、关闭、`details` | `CMP-observer` | `tests/components/observer/image.test.ts` | `TC-IMG-101`–`106` | existing |
 | `file-preview-images` 能力声明与 `workspace-files` 回归 | `CMP-cli` / `CMP-gateway` | `tests/components/cli/poll-capabilities.test.ts`、`tests/scenarios/v3-serve.test.ts` | `TC-IMG-110`、`TC-WSF-110` | existing |
 | 真实跨仓库联调（`API-69`/`API-70`） | 编排侧 + client | 编排侧工序（client 完成后） | — | planned |
+
+## 7. 子代理观测专项（subagent-observability-v1 O-13/O-14，2026-12-27）
+
+来源：根契约 [`subagent-observability-v1`](../../../docs/design/contracts/subagent-observability-v1.md)、根需求 `REQ-0102`；client 侧场景 `SCN-0003`。`O-01`–`O-12` 既有测试保持通过。
+
+| 覆盖项 | 主责组件 | 测试文件 | 测试 ID | 状态 |
+|---|---|---|---|---|
+| 列表发现与状态（活跃/已结束/多轮/嵌套/`subagentRef`/时间窗/`effectiveCreatedAt` 回退） | `CMP-observer` | `tests/components/observer/subagents.test.ts` | `TC-SUB-001` | existing |
+| 详情/事件投影（白名单、`seq`、工具配对、16KiB/4KiB 截断、`output`/`usage`/`error`、分页） | `CMP-observer` | `tests/components/observer/subagents.test.ts` | `TC-SUB-002` | existing |
+| 能力声明与降级（`subagent-observability`、`dshHome` 缺失 503、无 catalog、缺 descriptor、`external`/`one-shot`/`unknown`、非活跃根） | `CMP-observer` / `CMP-cli` / `CMP-runtime` | `tests/components/observer/subagents.test.ts`、`tests/components/cli/poll-capabilities.test.ts`、`tests/scenarios/v3-serve.test.ts`、`tests/components/cli/observer-setup.test.ts` | `TC-SUB-003` | existing |
+| 异常与安全（根/子 410/422、torn tail、header 校验、环/深/数量截断、参数校验、405/401、内部键剥离、无内部 id/路径） | `CMP-observer` | `tests/components/observer/subagents.test.ts` | `TC-SUB-004` | existing |
+| 资源上限与缓存淘汰（16/32MiB、5000 事件、4000 ms 超时 503、LRU ≤128） | `CMP-observer` | `tests/components/observer/subagents-limits.test.ts` | `TC-SUB-005` | existing |
+| 缓存命中与失效（size/mtime 变化、跨 dshHome 隔离） | `CMP-observer` | `tests/components/observer/subagents-limits.test.ts` | `TC-SUB-006` | existing |
+| 状态判定纯函数边界（枚举映射、turn 边界、通知比较、attempt 起点、不可读不判活） | `CMP-observer` | `tests/components/observer/subagents-limits.test.ts` | `TC-SUB-007` | existing |
+| 事件增量追加（`cursor` 新增、幂等、状态/输出/用量刷新、再次续跑切回活跃） | `CMP-observer` | `tests/components/observer/subagents-limits.test.ts` | `TC-SUB-008` | existing |
+| 运行期活跃查询注入 | `CMP-runtime` | `tests/components/runtime/runtime.test.ts` | — | existing |
+| 组合根注入 `dshHome`/`sessionActive` | `CMP-cli` | `tests/components/cli/observer-setup.test.ts` | — | existing |

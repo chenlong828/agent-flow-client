@@ -8,7 +8,7 @@
 2. [执行面契约 v3](design/contracts/executor-http-v3.md)：调度器与 client 之间的字段级契约。
 3. [只读观测面](design/contracts/client-observability-v1.md) 与 [工作区文件面](design/contracts/client-workspace-files-v1.md)：client 暴露的受控 HTTP 面。
 4. [组件规格](design/components/)：每个组件的职责、内部功能、端口实现与验证入口。
-5. [业务场景](design/scenarios/)：[执行节点并回传结果](design/scenarios/execution-plane/node-execution/execute-node-and-report/scenario.md)、[配置 client 并完成自检](design/scenarios/execution-plane/run-preparation/configure-and-self-check/scenario.md)。
+5. [业务场景](design/scenarios/)：[执行节点并回传结果](design/scenarios/execution-plane/node-execution/execute-node-and-report/scenario.md)、[配置 client 并完成自检](design/scenarios/execution-plane/run-preparation/configure-and-self-check/scenario.md)、[读取 Subagent 观测数据](design/scenarios/execution-plane/observability/read-subagent-observations/scenario.md)。
 6. [测试矩阵](design/test-matrix.md)：场景用例到测试文件的映射。
 7. [路线图](plan/roadmap.md)、[风险](plan/risks.md)、[开放问题](plan/open-questions.md)。
 

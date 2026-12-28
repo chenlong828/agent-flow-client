@@ -3,7 +3,7 @@ layer: design
 module: execution-plane
 component: CMP-cli
 status: active
-updated: 2026-12-23
+updated: 2026-12-27
 ---
 
 # CMP-cli 组件规格
@@ -167,6 +167,7 @@ config → observability → store → workspace → assets → runtime → gate
 ```
 
 - 只有组合根 import L0 具体实现；`serve` 注入 gateway（同时作为 `SchedulerPort` 与 `RunInputPort`）；`run` 注入 `LocalSchedulerAdapter`，不注入 `RunInputPort`（手工任务没有执行面，跳过初始资料种子）。
+- `serve` 组合根向 `setupObserver` 注入 `dshHome: config.acp.dshHome` 与 `sessionActive: (sid) => runtime.hasActiveSession(sid)`（runtime 晚于 observer 创建，以延迟引用解析；不改变执行/记录语义与装配顺序）。
 - 模块内部禁止用环境变量挑选实现；配置在组合根读取、校验、类型化后传入。
 - 测试通过测试组合根或桩端口注入。
 
@@ -293,3 +294,9 @@ config → observability → store → workspace → assets → runtime → gate
 - `task.reported` 的 `msg` 是 JSON：`status`、`attempt`、`sessionId`、`signals{count,kinds}`、`resumeSessionId`/`continuation`。
 - `signals --task` 只读查看某任务的信号与结果状态；`doctor` 提供 `signal.dir`/`signal.server`/`signal.check`/`signal.kinds`。
 - 联调前置建议：`doctor --workspace <容器根>` 先过（`layout_invalid` 的修复口径：容器根不能位于任何 git 仓库内，改用系统临时目录）。
+
+## Subagent 观测（2026-12-27）
+
+- 不新增配置键；观测 HTTP 启动成功时 `pollExtraCapabilities` 追加能力 token `subagent-observability`（顺序：`workspace-files`（开关开启时）、`file-preview-images`、`subagent-observability`）；HTTP 未启动不声明；`O-01` health 字段不变。
+- `observer-setup` 接收可选 `dshHome`/`sessionActive` 并透传到 `ObserverDeps`；`serve-compose` 注入 `config.acp.dshHome` 与 `AcpRuntime.hasActiveSession` 延迟引用；`setupObserver` 单测覆盖注入后 O-13 可达与活跃状态随 `sessionActive` 变化。
+- 能力头精确断言同步更新：`tests/components/cli/poll-capabilities.test.ts`、`tests/scenarios/v3-serve.test.ts`；新增 `tests/components/observer/subagents.test.ts`（`TC-SUB-003`）覆盖能力声明与降级。

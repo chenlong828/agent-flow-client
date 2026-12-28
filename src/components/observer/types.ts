@@ -1,4 +1,13 @@
 import type { TaskResult } from "../executor/types.ts";
+import type {
+  SubagentAvailability,
+  SubagentEndReason,
+  SubagentError,
+  SubagentMode,
+  SubagentOutput,
+  SubagentState,
+  SubagentUsage,
+} from "./subagent-state.ts";
 
 export const OBSERVABILITY_VERSION = "2026-11-18.1";
 
@@ -128,3 +137,75 @@ export type SessionRichEvent = {
 };
 
 export type SessionRichEventInput = Omit<SessionRichEvent, "seq" | "ts" | "sessionId"> & { ts?: string };
+
+/** O-13/O-14 子代理摘要（subagent-observability-v1 §4.3；不含内部标识）。 */
+export type SubagentSummary = {
+  subagentRef: string;
+  name: string | null;
+  label: string | null;
+  mode: SubagentMode;
+  provider: string | null;
+  agentProvider: string | null;
+  agentModel: string | null;
+  reasoningEffort: string | null;
+  state: SubagentState;
+  endReason: SubagentEndReason;
+  availability: SubagentAvailability;
+  depth: number;
+  path: string[];
+  parentRef: string | null;
+  createdAt: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  lastEventAt: string | null;
+  turnCount: number;
+};
+
+/** O-14 归一事件（与 af-ui session-model#normalizeEvent 兼容）。 */
+export type SubagentEvent = {
+  seq: number;
+  ts: string;
+  kind: "message" | "thought" | "tool_call" | "tool_result" | "usage" | "phase" | "error" | "other";
+  event:
+    | "agent_message_chunk"
+    | "agent_thought_chunk"
+    | "user_message"
+    | "tool_call"
+    | "tool_call_update"
+    | "usage_update"
+    | "turn_start"
+    | "turn_end"
+    | "assistant_attempt";
+  message: string;
+  toolCallId?: string;
+  tool?: {
+    name?: string;
+    status?: "in_progress" | "completed" | "failed";
+    input?: unknown;
+    output?: string;
+  };
+  usage?: SubagentUsage;
+  stopReason?: string;
+  error?: { code?: string; message?: string; truncated?: boolean; originalBytes?: number };
+  data?: { turn?: number; step?: number };
+  truncated?: boolean;
+  originalBytes?: number;
+};
+
+/** O-13 列表响应。 */
+export type SubagentListResponse = {
+  items: SubagentSummary[];
+  nextCursor?: string;
+  truncated: boolean;
+};
+
+/** O-14 详情响应（events 已按 cursor/limit 分页）。 */
+export type SubagentDetailResponse = {
+  subagent: SubagentSummary;
+  output: SubagentOutput | null;
+  error: SubagentError | null;
+  usage: SubagentUsage | null;
+  eventCount: number;
+  eventsTruncated: boolean;
+  events: { items: SubagentEvent[]; nextCursor?: string };
+};

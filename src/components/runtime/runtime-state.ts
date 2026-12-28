@@ -97,11 +97,18 @@ export class RuntimeState {
     }
   }
 
-  countSessions(instanceId: string): number {
+  /** 只读：该 session 仍登记且其实例连接仍存在。 */
+  hasActiveSession(sessionId: string): boolean {
+    const state = this.#sessions.get(sessionId);
+    if (state === undefined) return false;
+    return this.#connections.has(state.ref.instanceId);
+  }
+
+  readonly countSessions = (instanceId: string): number => {
     let count = 0;
     for (const state of this.#sessions.values()) if (state.ref.instanceId === instanceId) count += 1;
     return count;
-  }
+  };
 
 
 }

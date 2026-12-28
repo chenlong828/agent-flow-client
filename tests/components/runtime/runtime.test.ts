@@ -63,6 +63,19 @@ describe("ACP 会话", () => {
     await runtime.shutdownInstance(handle, "graceful");
   });
 
+  test("hasActiveSession 只读反映 session 登记与实例连接", async () => {
+    const { runtime, handle, cwd } = await fixture();
+    expect(runtime.hasActiveSession("missing-session")).toBe(false);
+    const session = await runtime.newSession(handle, cwd);
+    expect(runtime.hasActiveSession(session.sessionId)).toBe(true);
+    await runtime.closeSession(session);
+    expect(runtime.hasActiveSession(session.sessionId)).toBe(false);
+    const second = await runtime.resumeSession(handle, session.sessionId, cwd);
+    expect(runtime.hasActiveSession(second.sessionId)).toBe(true);
+    await runtime.shutdownInstance(handle, "force");
+    expect(runtime.hasActiveSession(second.sessionId)).toBe(false);
+  });
+
   test("closeSession 幂等（第二次忽略 unknown session）", async () => {
     const { runtime, handle, cwd } = await fixture();
     const session = await runtime.newSession(handle, cwd);

@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import type { AttemptStatus, AttemptSummary, ObservationEvent, SessionRichEvent, SessionSummary } from "./types.ts";
 import { OBSERVABILITY_VERSION } from "./types.ts";
 import { errorResponse, json } from "./http.ts";
-import { attemptDetail, attemptLogs, health, listAttempts, raw, runFileContent, runFileRaw, runFiles, sessionDetail, sessionEvents } from "./routes.ts";
+import { attemptDetail, attemptLogs, health, listAttempts, raw, runFileContent, runFileRaw, runFiles, sessionDetail, sessionEvents, sessionSubagentDetail, sessionSubagents } from "./routes.ts";
 import { attemptStream, sessionStream } from "./sse.ts";
 import { routeWorkspace } from "./workspace-routes.ts";
 import type { ObserverConfig, ObserverDeps, RunFileRoot } from "./http-types.ts";
@@ -107,6 +107,12 @@ async function routeSessions(deps: ObserverDeps, request: Request, url: URL, seg
   if (segments.length === 2) return json(await sessionDetail(deps, sessionId));
   if (segments.length === 3 && segments[2] === "events") return json(await sessionEvents(deps, sessionId, url));
   if (segments.length === 3 && segments[2] === "raw") return await raw(deps, sessionId);
+  if (segments.length === 3 && segments[2] === "subagents") return json(await sessionSubagents(deps, sessionId, url));
+  if (segments.length === 4 && segments[2] === "subagents") {
+    const subagentRef = segments[3];
+    if (subagentRef === undefined) throw new ObserverError(404, "not_found", "路径不存在");
+    return json(await sessionSubagentDetail(deps, sessionId, subagentRef, url));
+  }
   if (segments.length === 4 && segments[2] === "events" && segments[3] === "stream") return await sessionStream(deps, request, sessionId, stream);
   throw new ObserverError(404, "not_found", "路径不存在");
 }

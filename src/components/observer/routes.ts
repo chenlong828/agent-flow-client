@@ -4,6 +4,7 @@ import type { ObserverDeps, RunFileRoot } from "./http-types.ts";
 import { ObserverError } from "./http-types.ts";
 import { binary, json } from "./http.ts";
 import { attemptStats } from "./attempt-query.ts";
+import { getSubagent, listSubagents } from "./subagent-query.ts";
 import { join } from "node:path";
 
 const BASE = "/api/v1/observability";
@@ -114,6 +115,21 @@ export async function sessionEvents(deps: ObserverDeps, sessionId: string, url: 
     ...(url.searchParams.get("limit") === null ? {} : { limit: Number(url.searchParams.get("limit")) }),
   });
   return { items: result.items, nextCursor: String(result.items.at(-1)?.seq ?? 0), ...(result.truncatedBefore === undefined ? {} : { truncatedBefore: result.truncatedBefore }) };
+}
+
+/** O-13：根 session 的子代理列表（递归后代，按创建时间窗/游标过滤）。 */
+export async function sessionSubagents(deps: ObserverDeps, sessionId: string, url: URL): Promise<unknown> {
+  return listSubagents(deps, sessionId, url.searchParams);
+}
+
+/** O-14：子代理详情与归一事件分页。 */
+export async function sessionSubagentDetail(
+  deps: ObserverDeps,
+  sessionId: string,
+  subagentRef: string,
+  url: URL,
+): Promise<unknown> {
+  return getSubagent(deps, sessionId, subagentRef, url.searchParams);
 }
 
 export async function raw(deps: ObserverDeps, sessionId: string): Promise<Response> {

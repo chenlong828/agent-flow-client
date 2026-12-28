@@ -146,7 +146,7 @@ describe("v3 serve：task-space / 日志 / 归档", () => {
     stub.server.stop(true);
   }, 30_000);
 
-  test("带 runId 的初始资料：写入 task-space/inputs、只读，poll 声明 run-inputs 与图片预览能力", async () => {
+  test("带 runId 的初始资料：写入 task-space/inputs、只读，poll 声明 run-inputs、图片预览与子代理观测能力", async () => {
     const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01]);
     const { stub, task, child } = await fixture({
       runInputs: [{ inputId: "in-1", name: "01-界面截图.png", bytes }],
@@ -158,19 +158,19 @@ describe("v3 serve：task-space / 日志 / 归档", () => {
     expect(new Uint8Array(await Bun.file(file).arrayBuffer())).toEqual(bytes);
     expect((await stat(file)).mode & 0o777).toBe(0o400);
     const poll = stub.requests.find((request) => request.path.endsWith("/poll"));
-    expect(poll?.headers["x-executor-capabilities"]).toBe("run-inputs,file-preview-images");
+    expect(poll?.headers["x-executor-capabilities"]).toBe("run-inputs,file-preview-images,subagent-observability");
     stub.setStop(true);
     expect(await child.exited).toBe(0);
     stub.server.stop(true);
   }, 40_000);
 
-  test("工作区文件面开启且 HTTP 启动后，poll 能力头追加 workspace-files 与 file-preview-images", async () => {
+  test("工作区文件面开启且 HTTP 启动后，poll 能力头追加 workspace-files、file-preview-images 与 subagent-observability", async () => {
     const { stub, child } = await fixture({
       observability: "[observability.http]\nport = 0\nworkspace_files_enabled = true\n",
     });
     await waitFor(() => stub.results().length >= 1);
     const poll = stub.requests.find((request) => request.path.endsWith("/poll"));
-    expect(poll?.headers["x-executor-capabilities"]).toBe("run-inputs,workspace-files,file-preview-images");
+    expect(poll?.headers["x-executor-capabilities"]).toBe("run-inputs,workspace-files,file-preview-images,subagent-observability");
     stub.setStop(true);
     expect(await child.exited).toBe(0);
     stub.server.stop(true);

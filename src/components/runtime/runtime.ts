@@ -184,6 +184,9 @@ export class AcpRuntime implements RuntimePort {
     return this.#state.countSessions(instanceId);
   }
 
+  /** 只读：session 是否仍属于活跃实例连接（供观测面判定子代理活跃）。 */
+  readonly hasActiveSession = (sessionId: string): boolean => this.#state.hasActiveSession(sessionId);
+
   async closeSession(session: SessionRef): Promise<void> {
     const acp = this.#state.connection(session.instanceId);
     if (acp === undefined) return;

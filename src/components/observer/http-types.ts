@@ -99,6 +99,10 @@ export type ObserverDeps = {
   files: RunFilePort;
   workspaceFiles?: WorkspaceFilesPort;
   archive: SessionArchivePort;
+  /** subagent 观测：DSH home 只读根目录（O-13/O-14）；未注入返回 503。 */
+  dshHome?: string;
+  /** subagent 观测：该根 session 在进程内是否仍活跃（只读，由 CMP-runtime 注入）。 */
+  sessionActive?: (sessionId: string) => boolean;
   now?: () => Date;
   logger?: (event: string, detail?: Record<string, unknown>) => void;
   health?: { readonly degraded: boolean };

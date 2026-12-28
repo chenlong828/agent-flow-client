@@ -3,7 +3,7 @@ layer: design
 module: execution-plane
 component: CMP-runtime
 status: active
-updated: 2026-11-17
+updated: 2026-12-27
 ---
 
 # CMP-runtime 组件规格
@@ -93,6 +93,7 @@ opening ──▶ open ──▶ prompting ──▶ open
 - `prompt(session, text, opts)` → `session/prompt`；消费 `session/update` 通知直到响应返回。
 - `closeSession` 幂等；关闭后不复用；关闭失败记录但不静默复用。
 - 一实例可多 session（fan-out）；事件按 sessionId 隔离。
+- `hasActiveSession(sessionId)` 只读查询（非 RuntimePort）：session 仍登记在运行期注册表且其实例连接仍存在时为 true；不改变 session 生命周期或执行语义，供 `CMP-observer` 注入 `ObserverDeps.sessionActive` 判定子代理活跃。
 
 ### 2.5 ACP 事件与结果提取
 
@@ -178,6 +179,12 @@ interface RuntimeAdmin {
 - 由 `CMP-cli` 在 `doctor` 与启动恢复时调用；`CMP-executor` 不依赖。
 - `OrphanRecord` 见 `CMP-executor` §3.5；runtime 只按 pid/pgid 执行回收，不 import store 实现。
 
+### 3.5 只读活跃查询（非 RuntimePort）
+
+- 签名：`AcpRuntime.hasActiveSession(sessionId: string): boolean`（委托 `RuntimeState.hasActiveSession`）。
+- 语义：`RuntimeState.#sessions` 中存在该 `sessionId` 且对应 `instanceId` 的 `#connections` 仍存在 → true；否则 false。`closeSession`/`cancel`/实例移除后为 false；进程重启后内存表为空 → false。
+- 边界：只读、幂等、无副作用；不新增 `RuntimePort` 方法，不改变现有 session 生命周期、事件、取消或进程回收行为；不读磁盘/DSH home。
+
 ## 4. 依赖与分层
 
 - 依赖：`RuntimePort` 类型（L1 契约）、`CMP-observability`（日志）、标准库 `child_process` / `fs` / `path`。
@@ -213,6 +220,7 @@ interface RuntimeAdmin {
 | 权限 | allow/reject 两条路径 | 请求有响应、模型不挂起 |
 | 隔离 | 并发两实例/两 session | 事件不串、home 不串 |
 | 诊断 | 缺 DSH、版本不兼容、home 不可写、残留 | 检查项与退出码 |
+| 活跃查询 | `hasActiveSession`：建 session true、close 后 false、force 关闭实例后 false | `tests/components/runtime/runtime.test.ts` |
 
 ## 8. 预算与单独运行
 

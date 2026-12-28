@@ -108,6 +108,34 @@ function createExecutor(input: {
   });
 }
 
+function createServeRuntime(
+  config: AppConfig,
+  env: Record<string, string | undefined>,
+  logger: JsonLogger,
+  setup: ObserverSetup,
+): AcpRuntime {
+  return createRuntime(config, env, logger, (sessionId, params, decision) => {
+    void setup.recorder.permission(sessionId, params, decision).catch(() => undefined);
+  });
+}
+
+async function setupServeObserver(
+  config: AppConfig,
+  stateRoot: string,
+  runs: FileRunRegistry,
+  logger: JsonLogger,
+  getRuntime: () => AcpRuntime | undefined,
+): Promise<ObserverSetup> {
+  return await setupObserver({
+    config,
+    stateRoot,
+    runs,
+    logger,
+    dshHome: config.acp.dshHome,
+    sessionActive: (sessionId) => getRuntime()?.hasActiveSession(sessionId) ?? false,
+  });
+}
+
 /** `serve` 的组合根：所有 L0 具体实现只在这里装配（v2 无 clientId/runId）。 */
 export async function composeForServe(
   config: AppConfig,
@@ -126,11 +154,11 @@ export async function composeForServe(
   const sessionLogs = new FileSessionLogStore(stateRoot);
   const runs = new FileRunRegistry({ stateRoot });
   await runs.init();
-  const setup = await setupObserver({ config, stateRoot, runs, logger });
-  const schedulerUrl = config.scheduler.url;
-  if (schedulerUrl === null) throw new Error("serve 需要 [scheduler].url");
+  let runtimeRef: AcpRuntime | undefined;
+  const setup = await setupServeObserver(config, stateRoot, runs, logger, () => runtimeRef);
+  if (config.scheduler.url === null) throw new Error("serve 需要 [scheduler].url");
   const transport = new HttpTransport({
-    baseUrl: schedulerUrl,
+    baseUrl: config.scheduler.url,
     token: config.scheduler.token,
     clientId: config.scheduler.clientId,
     clientAddress: config.scheduler.clientAddress,
@@ -157,9 +185,8 @@ export async function composeForServe(
     },
   });
   const signals = new FileSignal({ stateRoot, env });
-  const runtime = createRuntime(config, env, logger, (sessionId, params, decision) => {
-    void setup.recorder.permission(sessionId, params, decision).catch(() => undefined);
-  });
+  const runtime = createServeRuntime(config, env, logger, setup);
+  runtimeRef = runtime;
   const executor = createExecutor({
     config,
     runtime,

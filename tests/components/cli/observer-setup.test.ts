@@ -5,6 +5,15 @@ import { join } from "node:path";
 import { setupObserver } from "../../../src/components/cli/observer-setup.ts";
 import type { AppConfig } from "../../../src/components/cli/config.ts";
 import type { Logger } from "../../../src/components/observability/logger.ts";
+import {
+  BASE_MS,
+  catalogEvent,
+  childHeader,
+  descriptorEvent,
+  sessionHeader,
+  turnStart,
+  writeSessionLog,
+} from "../observer/subagents-fixture.ts";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -108,6 +117,54 @@ describe("observer setup", () => {
         truncated: false,
         entries: [{ name: "a.txt", type: "file", sizeBytes: 2 }],
       });
+    } finally {
+      setup.observer?.cleanup();
+      handle.stop();
+    }
+  });
+
+  test("注入 dshHome 与 sessionActive：O-13 可读且活跃判定随 sessionActive 变化", async () => {
+    const root = await stateRoot();
+    const dshHome = join(root, "dsh");
+    let active = false;
+    const setup = await setupObserver({
+      config: config({ port: 0 }),
+      stateRoot: root,
+      runs,
+      logger,
+      dshHome,
+      sessionActive: (sessionId) => active && sessionId === "sess-setup",
+    });
+    const handle = setup.observer?.handle;
+    if (handle === undefined) throw new Error("observer 未启动");
+    try {
+      const attempt = await setup.attempts.create({
+        taskId: "t-setup",
+        attemptNo: 1,
+        instanceId: "i-setup",
+        nodeId: "n-setup",
+        startedAt: new Date(BASE_MS - 10_000).toISOString(),
+      });
+      await setup.attempts.update(attempt.attemptId, { sessionId: "sess-setup", status: "running" });
+      await writeSessionLog(dshHome, "sess-setup", [
+        sessionHeader("sess-setup"),
+        catalogEvent(0, BASE_MS + 10, { childId: "setup-child", name: "sc", label: "setup", childCreatedAt: BASE_MS + 1000 }),
+      ]);
+      await writeSessionLog(dshHome, "setup-child", [
+        childHeader("setup-child", "sess-setup", { createdAt: BASE_MS + 1000 }),
+        descriptorEvent(0, BASE_MS + 1000, { label: "setup" }),
+        turnStart(1, BASE_MS + 1100, 1),
+      ]);
+      const url = `http://127.0.0.1:${handle.port}/api/v1/observability/sessions/sess-setup/subagents`;
+      const first = await fetch(url);
+      expect(first.status).toBe(200);
+      const firstBody = (await first.json()) as { items: Array<Record<string, unknown>> };
+      expect(firstBody.items[0]).toMatchObject({ name: "sc", state: "interrupted" });
+      active = true;
+      const second = await fetch(url);
+      expect(second.status).toBe(200);
+      const secondBody = (await second.json()) as { items: Array<Record<string, unknown>> };
+      expect(secondBody.items[0]).toMatchObject({ name: "sc", state: "active" });
     } finally {
       setup.observer?.cleanup();
       handle.stop();

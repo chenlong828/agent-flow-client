@@ -22,14 +22,14 @@ function observability(workspaceFilesEnabled: boolean): AppConfig["observability
 
 describe("poll 能力声明", () => {
   test("TC-WSF-110 开启且 HTTP 已启动才声明 workspace-files", () => {
-    expect(pollExtraCapabilities(observability(true), true)).toEqual(["workspace-files", "file-preview-images"]);
-    expect(pollExtraCapabilities(observability(false), true)).toEqual(["file-preview-images"]);
+    expect(pollExtraCapabilities(observability(true), true)).toEqual(["workspace-files", "file-preview-images", "subagent-observability"]);
+    expect(pollExtraCapabilities(observability(false), true)).toEqual(["file-preview-images", "subagent-observability"]);
     expect(pollExtraCapabilities(observability(true), false)).toEqual([]);
   });
 
   test("TC-IMG-110 file-preview-images 只在观测 HTTP 启动成功后声明", () => {
-    expect(pollExtraCapabilities(observability(true), true)).toEqual(["workspace-files", "file-preview-images"]);
-    expect(pollExtraCapabilities(observability(false), true)).toEqual(["file-preview-images"]);
+    expect(pollExtraCapabilities(observability(true), true)).toEqual(["workspace-files", "file-preview-images", "subagent-observability"]);
+    expect(pollExtraCapabilities(observability(false), true)).toEqual(["file-preview-images", "subagent-observability"]);
     expect(pollExtraCapabilities(observability(true), false)).toEqual([]);
     expect(pollExtraCapabilities(observability(false), false)).toEqual([]);
   });
