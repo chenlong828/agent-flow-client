@@ -13,34 +13,25 @@
 
 ## 技能
 
-`.agents/skills/` 于 2026-11-03 从 `../agent-flow-orchaster/.agents/skills/` 复制，包含：
-
-- `req-scenario-spec`
-- `design-before-coding`
-- `arch-design-spec`
-- `dev-execution-spec`
-- `doc-layout-spec`
-
-升级方式：覆盖同名目录，并在 `docs/history/decisions/` 记一条。不直接手改技能正文。
+`.agents/skills/`：`req-scenario-spec`、`design-before-coding`、`arch-design-spec`、`dev-execution-spec`、`doc-layout-spec`。来源与升级规则见 [`docs/history/decisions/2026-11-03-bootstrap.md`](docs/history/decisions/2026-11-03-bootstrap.md)：覆盖同名目录升级并在 `docs/history/decisions/` 记一条，不直接手改技能正文。
 
 ## 工具链
 
-- Bun 安装在 `~/.bun/bin`（1.4.4）；不是每个 shell 的 `PATH` 都有它，`scripts/serve-dev.sh` 会自己找（`BUN_BIN` 可指定），其他命令先 `export PATH="$HOME/.bun/bin:$PATH"`。项目不携带本地工具链。
+- Bun 安装在 `~/.bun/bin`（1.4.4，见 [`docs/history/decisions/2026-11-03-system-bun.md`](docs/history/decisions/2026-11-03-system-bun.md)）；不是每个 shell 的 `PATH` 都有它，`scripts/serve-dev.sh` 会自己找（`BUN_BIN` 可指定），其他命令先 `export PATH="$HOME/.bun/bin:$PATH"`。项目不携带本地工具链。
 - 首次安装依赖：`bun install`。
 - 常用命令：`bun run src/cli.ts --help`、`bun test`、`bun run typecheck`。
 
 ## 本机联调：client 常驻在系统终端里
 
-联调期间 `client` 是**长期常驻在系统终端里的一个实例**：你在终端起它一次，DSH 这边的会话就用这个实例跑任务；开发中改代码后重启的动作是「杀掉它」，由监督进程自动拉起。这条与日常开发习惯相反，先按本节做，不要改流程。
+联调期间 `client` 是**长期常驻在系统终端里的一个实例**：终端起一次后，DSH 会话用这个实例跑任务；改代码后重启 = 杀掉 `serve`，由监督进程自动拉起（与日常开发习惯相反，先按本节做）。
 
-入口是 `scripts/serve-dev.sh`（包装 `scripts/serve-bg.ts --dev`；默认读 `.agent-flow-client/orchaster-stub/client.toml`，`--config <path>` 或 `AF_CLIENT_CONFIG` 可覆盖）。
+入口 `scripts/serve-dev.sh`（包装 `scripts/serve-bg.ts --dev`；默认读 `.agent-flow-client/orchaster-stub/client.toml`，`--config <path>` 或 `AF_CLIENT_CONFIG` 覆盖）：
 
-- 起一次（在系统终端里）：`./scripts/serve-dev.sh`。`serve` 被任何方式杀掉都会自动拉起，这是默认工作方式。
-- 重启（改完代码）：杀掉 `status` 里显示的 `serve pid`（`kill`、`kill -9` 都行），监督进程发现退出后自动拉起新进程，新代码立即生效；也可以 `./scripts/serve-dev.sh reload`（只发信号）。日志里的 `重启次数` 会加一。
-- 不要杀监督进程：`status` 第一行 `pid:` 是监督进程，它一死就没人拉起了；可杀的只有 `serve pid:`。
-- 查看：`./scripts/serve-dev.sh status`、`./scripts/serve-dev.sh logs --follow`；监督进程的退出与重启记录在 `<state.root>/logs/supervise.out`。
-- 收工：`./scripts/serve-dev.sh stop`，这是唯一「停了不会再起来」的入口。
-- 为什么必须在系统终端：在 DSH 会话里启动会继承 DSH 文件沙箱，写容器目录时报 `permission_denied：容器不可写`（`EPERM`）。`start`/`restart` 在 DSH 会话里会被直接拒绝；`status`/`logs`/`reload`/`stop` 只收发信号，任何环境都能执行。脚本会自动忽略 DSH 会话导出的 `DSH_HOME=~/.dsh`。
+- 起一次（在系统终端里）：`./scripts/serve-dev.sh`；被杀后自动拉起。
+- 重启（改完代码）：杀掉 `./scripts/serve-dev.sh status` 显示的 `serve pid`（`kill`/`kill -9`），或 `./scripts/serve-dev.sh reload`；不要杀第一行的监督进程 `pid:`。
+- 查看：`./scripts/serve-dev.sh status`、`./scripts/serve-dev.sh logs --follow`（监督退出/重启记录在 `<state.root>/logs/supervise.out`）。
+- 收工：`./scripts/serve-dev.sh stop`（唯一不会再起来的停止入口）。
+- 在 DSH 会话内 `start`/`restart` 会被拒绝（继承 DSH 文件沙箱，写容器目录报 `EPERM`），`status`/`logs`/`reload`/`stop` 任意环境可执行；脚本会忽略会话导出的 `DSH_HOME=~/.dsh`。
 
 ## 文档
 
