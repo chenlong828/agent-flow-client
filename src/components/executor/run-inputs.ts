@@ -13,7 +13,7 @@ export type SeedRunInputsOptions = {
 };
 
 /**
- * 初始资料落盘（`EXE-06/07`）：列表 → 逐张下载 → 校验 → 原子写入 `<task-space>/inputs/<name>`。
+ * 初始资料落盘（`EXE-06/07`）：列表 → 逐项下载 → 校验 → 原子写入 `<task-space>/inputs/<name>`（保留服务端清洗名/扩展名）。
  * 在 `ensureTaskSpace` 之后、建 session 之前调用；失败抛 `ExecutorError`，结果归 `asset`。
  */
 export async function seedRunInputs(options: SeedRunInputsOptions): Promise<void> {

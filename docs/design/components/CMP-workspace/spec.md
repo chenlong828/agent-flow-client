@@ -3,7 +3,7 @@ layer: design
 module: execution-plane
 component: CMP-workspace
 status: active
-updated: 2026-12-23
+updated: 2026-12-29
 ---
 
 # CMP-workspace 组件规格
@@ -119,6 +119,7 @@ updated: 2026-12-23
 - `stat(taskSpacePath, name)`：不存在返回 `null`；普通文件返回 `{ size }`；符号链接/目录/非法名 → `path_escape`。
 - `write(taskSpacePath, name, bytes)`：先写同目录 `.<name>.<uuid>.part`（`0600`）→ `rename` → `chmod 0400`；失败清理临时文件；Windows 先删目标再改名。
 - 名称二次校验：非空、非 `.`/`..`、不以点开头、无 `/`、`\`、NUL/控制字符、非绝对路径、`basename(name) === name`、≤255 字符。
+- 初始资料通用附件（2026-12-29）：`inputs/` 子能力不限制扩展名/类型，保留服务端清洗后的多后缀（如 `归档.2026.tar.ZIP`、`a.b.c.tar.gz`）、大写扩展（`README.MD`）、unicode/空格（`说明 v2.md`）与无扩展名（`README`、`无扩展名附件`）原名写入；名称为空、路径穿越（`../evil.md`）、隐藏名（`.hidden.zip`）、含 `/`/`\`、控制字符、绝对路径、basename 不一致、超长（>255）或目标为符号链接/目录一律 `path_escape`（`seedRunInputs` 映射 `input_path_invalid`），不落盘；目录 0700、临时文件 0600、目标 0400 原子写，不执行、不解压附件内容。
 
 ## 3. 契约
 

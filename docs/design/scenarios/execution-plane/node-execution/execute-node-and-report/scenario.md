@@ -54,7 +54,7 @@ tests:
 - 生产：`serve` 通过 `poll` 领取任务并执行。
 - 本地：`run --request` 用同一形状的 `TaskRequest` 触发同一执行内核，只是不经调度器。
 
-本场景不覆盖编排决策（下一节点、评审、分支、fan-out 拆分、回退）、界面与跨 client 迁移。字段级语义见 [`executor-http-v3.md`](../../../../contracts/executor-http-v3.md)。2026-12-29 起补充 token 用量采集与 `usage` 加法兼容（`dashboard-stats-v1` §2）：`CMP-executor` 在 prompt 前/后经 `TokenUsagePort` 采集本次 attempt 主会话新增 token 用量，`CMP-result` 统一 `sanitizeUsage` 后随 `TaskResult.usage`（可选 `cacheReadTokens`/`cacheWriteTokens`/`totalTokens`）落 journal 与上报；无数据/解析失败降级 `null` 且不影响任务语义，旧字段/旧协议兼容。
+本场景不覆盖编排决策（下一节点、评审、分支、fan-out 拆分、回退）、界面与跨 client 迁移。字段级语义见 [`executor-http-v3.md`](../../../../contracts/executor-http-v3.md)。2026-12-29 起初始资料扩展为图片+通用附件：`EXE-06/07` 的 `mediaType` 7 类闭集（4 种图片 + `text/markdown`/`application/zip`/`application/octet-stream`），client wire 严格白名单拒绝未知/空值（`protocol_error`），通用附件保留服务端清洗名/扩展名并按 `sizeBytes`+`sha256` 校验后 0400 原子写入 `<task-space>/inputs/<name>`（不执行/不解压）；poll 能力头固定前缀 `run-inputs,run-input-attachments`（再追加观测能力）。2026-12-29 起补充 token 用量采集与 `usage` 加法兼容（`dashboard-stats-v1` §2）：`CMP-executor` 在 prompt 前/后经 `TokenUsagePort` 采集本次 attempt 主会话新增 token 用量，`CMP-result` 统一 `sanitizeUsage` 后随 `TaskResult.usage`（可选 `cacheReadTokens`/`cacheWriteTokens`/`totalTokens`）落 journal 与上报；无数据/解析失败降级 `null` 且不影响任务语义，旧字段/旧协议兼容。
 
 ## 2. 入口
 
@@ -67,7 +67,7 @@ tests:
 流程定义：`FLOW-EXEC-001`。
 
 1. **领取**：`poll` 返回 `tasks[]`，携带 `taskId`、`attempt`、工作区、task-space、技能集、`timeoutMs` 等；client 先登记在跑状态，再发起下一轮 `poll`。
-2. **task-space 与初始资料**：校验 task-space 位于工作区内并创建；带 `runId` 时拉取初始资料、校验摘要后写入 `<task-space>/inputs/`。
+2. **task-space 与初始资料**：校验 task-space 位于工作区内并创建；带 `runId` 时经 `EXE-06/07` 拉取初始资料（图片与通用附件；wire 拒绝未知/空 `mediaType` 为 `protocol_error`）、校验大小与摘要后保留名称/扩展名以 0400 原子写入 `<task-space>/inputs/`（不执行/不解压）。
 3. **准备实例**：`CMP-workspace` 校验预置容器；`CMP-runtime` 确保 DSH 实例可用。
 4. **建立 session**：普通尝试新建 session，cwd 固定为容器根；带 `resumeSessionId` 的续跑用 `session/resume` 复用该 session。
 5. **刷技能**：`CMP-assets` 下载、校验并原子替换容器根 `.dsh/skills`；同 digest 短路，失败回滚且不 prompt。
@@ -90,7 +90,7 @@ tests:
 
 ## 4. 不可变引用
 
-- [执行面契约 v3](../../../../contracts/executor-http-v3.md)：任务、结果、会话日志、运行归档、task-space 与初始资料；`TaskResult.usage` 加法可选字段与修订见 §11.12（`dashboard-stats-v1` §2.1；旧 `inputTokens`/`outputTokens`/`null` 语义不变，旧 client/旧 orchestrator 兼容；D5 全量对账保留为后续开放项）。
+- [执行面契约 v3](../../../../contracts/executor-http-v3.md)：任务、结果、会话日志、运行归档、task-space 与初始资料；初始资料 7 类媒体类型、`EXE-06/07` 与 `run-input-attachments` 能力见 §3/§4.6/§4.7/§6 `C-18`/`C-19`/`C-22`/§11.13（两份副本最小同步，D5 全量对账保留为后续开放项）；`TaskResult.usage` 加法可选字段与修订见 §11.12（`dashboard-stats-v1` §2.1；旧 `inputTokens`/`outputTokens`/`null` 语义不变，旧 client/旧 orchestrator 兼容）。
 - 根契约 `dashboard-stats-v1` §2.2：主会话 token 采集语义（本次 attempt 新增、不含子代理、失败降级、不改任务语义）；`CMP-runtime` §2.8/§3.6、`CMP-executor` §2/§3/§4、`CMP-result` §2 与 `docs/design/test-matrix.md` §8。
 - ACP：`session/new`、`session/resume`、`session/prompt`、`session/update`、`session/cancel`、`session/close`。
 - DSH 基线：`0.2.2-alpha.2`；升级前复跑关键用例。

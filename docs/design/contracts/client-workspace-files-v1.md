@@ -35,7 +35,7 @@ base = poll 时上报的 `X-Observability-Url`（默认 `http://127.0.0.1:17890/
 - 鉴权：与观测面相同。token 非空时要求 `Authorization: Bearer <token>`；token 为空时，配置层只允许在 loopback 地址监听（非 loopback 无 token 拒绝启动），**请求级不做来源地址判断**。401 响应为 `{"error":{"code":"unauthorized",...}}`。
 - 配置：`[observability.http].workspace_files_enabled`，默认 `false`；设为 `true` 时要求同一 `[observability.http].enabled=true`，否则配置加载失败（`config_invalid`/退出 2）。
 - 能力声明：只有 `workspace_files_enabled=true` 且观测面 HTTP 服务启动成功时，poll 的 `X-Executor-Capabilities` 追加 `workspace-files`；HTTP 未启动、开关关闭或配置未启用时不声明。
-- 图片预览能力：新增 `file-preview-images`（顺序无语义）；只要观测面 HTTP 服务启动成功就声明，与 `workspace_files_enabled` 无关，表示该 client 已实现 `O-12` 与 `W-04`。同时开启工作区文件面时实际发送形式为 `run-inputs,workspace-files,file-preview-images`；`W-04` 仍受 `workspace_files_enabled` 约束，关闭时返回 `403 workspace_files_disabled`。
+- 图片预览能力：新增 `file-preview-images`（顺序无语义）；只要观测面 HTTP 服务启动成功就声明，与 `workspace_files_enabled` 无关，表示该 client 已实现 `O-12` 与 `W-04`。2026-12-29 起 `CMP-gateway` 固定前缀为 `run-inputs,run-input-attachments`（通用附件能力，见 `executor-http-v3` §11.13）；同时开启工作区文件面时实际发送形式为 `run-inputs,run-input-attachments,workspace-files,file-preview-images`（观测 HTTP 启动且工作区开关开启），再追加 `subagent-observability`；`W-04` 仍受 `workspace_files_enabled` 约束，关闭时返回 `403 workspace_files_disabled`。
 - 关闭时接口行为：`403 workspace_files_disabled`；默认关闭，不声明 `workspace-files` 能力（`file-preview-images` 仍按观测 HTTP 启动声明）。
 - 不新增 `X-Observability-Url`、第二个 URL 或执行面 poll 端点，不升 `X-Executor-Protocol`。
 

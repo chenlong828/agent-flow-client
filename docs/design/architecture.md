@@ -49,10 +49,10 @@ updated: 2026-12-29
 | `P-03` 技能包 | `GET /api/v1/executor/skill-packages/{packageId}` | 获取技能 zip；支持 `If-None-Match`，304 命中缓存。 |
 | `P-04` 会话日志 | `POST /api/v1/executor/tasks/{taskId}/session-log?attempt=n` | 上传该次尝试的 gzip JSONL 会话事件流；允许 0 行；必须先于结果。 |
 | `P-05` 运行归档 | `POST /api/v1/executor/runs/{runId}/archive` | 上传 task-space 的 tar.gz；后台执行，不阻塞 poll。 |
-| `EXE-06` 列出初始资料 | `GET /api/v1/executor/runs/{runId}/inputs` | 列出本 run 的图片资料。 |
-| `EXE-07` 下载初始资料 | `GET /api/v1/executor/runs/{runId}/inputs/{inputId}` | 下载单张图片；client 校验 SHA-256 后写入 task-space。 |
+| `EXE-06` 列出初始资料 | `GET /api/v1/executor/runs/{runId}/inputs` | 列出本 run 的初始资料（图片与通用附件，`mediaType` 7 类闭集）。 |
+| `EXE-07` 下载初始资料 | `GET /api/v1/executor/runs/{runId}/inputs/{inputId}` | 下载单张初始资料（图片或通用附件）；client 校验大小与 SHA-256 后保留扩展名写入 task-space（不执行/不解压）。 |
 
-`poll` 通过 `X-Executor-Capabilities` 声明能力：始终包含 `run-inputs`；观测 HTTP 启动后追加 `file-preview-images`；工作区文件面开启且 HTTP 启动成功后追加 `workspace-files`。协议头为 `X-Executor-Protocol: 3`。开发期调度器关闭鉴权时，client 可以用稳定的 `X-Client-Id` 自报身份；生产使用 Bearer token。
+`poll` 通过 `X-Executor-Capabilities` 声明能力：固定前缀 `run-inputs,run-input-attachments`（后者表示可接收非图片初始资料/通用附件）；观测 HTTP 启动后追加 `file-preview-images` 与 `subagent-observability`，工作区文件面开启且 HTTP 启动成功后追加 `workspace-files`（去重后顺序固定）。协议头为 `X-Executor-Protocol: 3`。开发期调度器关闭鉴权时，client 可以用稳定的 `X-Client-Id` 自报身份；生产使用 Bearer token。
 
 ### 3.2 CLI 操作面
 
@@ -156,7 +156,7 @@ client 采集到的合法信号只伴随 `status=succeeded` 的 `TaskResult.sign
 ## 5. 主流程
 
 1. **领取**：`poll` 长轮询返回 `tasks[]`；client 先把任务登记为 in-flight，再发起下一轮 `poll`。
-2. **准备 task-space**：校验 `taskSpacePath` 位于 `workspacePath` 之下并创建目录；若任务带 `runId`，拉取初始资料并写入 `<task-space>/inputs/`。
+2. **准备 task-space**：校验 `taskSpacePath` 位于 `workspacePath` 之下并创建目录；若任务带 `runId`，经 `EXE-06/07` 拉取初始资料（图片与通用附件）并校验大小/摘要后写入 `<task-space>/inputs/`（保留扩展名、0400，不执行/不解压）。
 3. **准备实例**：`CMP-workspace` 校验预置容器；`CMP-runtime` 确保实例 DSH 进程可用。
 4. **建立 session**：`resumeSessionId` 缺省时调用 `session/new`（普通尝试与回退重入重置上下文均如此），cwd 固定为容器根；存在时用 `session/resume` 复用指定 session。
 5. **刷技能**：`CMP-assets` 拉取并校验技能包，按技能名归位后原子替换容器根 `.dsh/skills`；同 digest 短路，失败回滚且不 prompt。

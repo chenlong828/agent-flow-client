@@ -94,12 +94,21 @@ export type TaskRequest = {
   resumeSessionId?: SessionId;
 };
 
-/** 执行面初始资料（`EXE-06/07`）：只含图片，`downloadPath` 相对 executor base。 */
+/** 初始资料图片媒体类型（4 类闭集）。 */
+export type RunInputImageMediaType = "image/png" | "image/jpeg" | "image/webp" | "image/gif";
+
+/** 初始资料通用附件媒体类型（3 类闭集）。 */
+export type RunInputAttachmentMediaType = "text/markdown" | "application/zip" | "application/octet-stream";
+
+/** `EXE-06` 初始资料媒体类型闭集：图片 + 通用附件（共 7 类）。 */
+export type RunInputMediaType = RunInputImageMediaType | RunInputAttachmentMediaType;
+
+/** 执行面初始资料（`EXE-06/07`）：图片与通用附件，`downloadPath` 相对 executor base。 */
 export type ExecutorRunInput = {
   inputId: string;
   /** 服务端清洗/去重后的 task-space 文件名；client 仍做二次校验。 */
   name: string;
-  mediaType: "image/png" | "image/jpeg" | "image/webp" | "image/gif";
+  mediaType: RunInputMediaType;
   sizeBytes: number;
   sha256: string;
   downloadPath: string;

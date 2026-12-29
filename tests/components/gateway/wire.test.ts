@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { parsePollResponse } from "../../../src/components/gateway/wire.ts";
 import { assertInputDownloadPath, parseRunInputs } from "../../../src/components/gateway/run-input-wire.ts";
+import { GatewayError } from "../../../src/components/gateway/errors.ts";
 import { reviewConfirmationContract, reviewVerdictContract } from "../../support/signal-contract.ts";
 
 function pollBody(task: Record<string, unknown>) {
@@ -94,6 +95,60 @@ describe("EXE-06 初始资料解析", () => {
 
   test("空列表合法", () => {
     expect(parseRunInputs({ items: [] }, runId)).toEqual([]);
+  });
+
+  test("7 类媒体类型闭集全部接受（4 图片 + md/zip/octet-stream）", () => {
+    const mediaTypes = [
+      "image/png",
+      "image/jpeg",
+      "image/webp",
+      "image/gif",
+      "text/markdown",
+      "application/zip",
+      "application/octet-stream",
+    ] as const;
+    const refs = parseRunInputs(
+      { items: mediaTypes.map((mediaType, index) => item({ inputId: `in-${index}`, mediaType, downloadPath: `/runs/${runId}/inputs/in-${index}` })) },
+      runId,
+    );
+    expect(refs.map((ref) => ref.mediaType)).toEqual([...mediaTypes]);
+  });
+
+  test("未知、空值、大小写或带参数/相似前缀的 mediaType：protocol_error（严格拒绝）", () => {
+    for (const bad of [
+      "",
+      "application/pdf",
+      "image/svg+xml",
+      "IMAGE/PNG",
+      "image/png; charset=utf-8",
+      "text/markdown; charset=utf-8",
+      "application/x-zip-compressed",
+      "text/plain",
+    ]) {
+      let caught: unknown;
+      try {
+        parseRunInputs({ items: [item({ mediaType: bad })] }, runId);
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(GatewayError);
+      expect((caught as GatewayError).code).toBe("protocol_error");
+      expect((caught as GatewayError).message).toBe(`初始资料类型不受支持：${bad}`);
+    }
+  });
+
+  test("mediaType 缺失或非字符串：protocol_error（同一拒绝文案）", () => {
+    for (const bad of [undefined, null, 1, {}]) {
+      let caught: unknown;
+      try {
+        parseRunInputs({ items: [item({ mediaType: bad })] }, runId);
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(GatewayError);
+      expect((caught as GatewayError).code).toBe("protocol_error");
+      expect((caught as GatewayError).message.startsWith("初始资料类型不受支持：")).toBe(true);
+    }
   });
 
   test("downloadPath 指向别的 run 或别的 input：protocol_error", () => {

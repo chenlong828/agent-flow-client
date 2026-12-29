@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { StubScheduler } from "../support/stub-scheduler.ts";
-import type { TaskRequest } from "../../src/components/executor/types.ts";
+import type { ExecutorRunInput, TaskRequest } from "../../src/components/executor/types.ts";
 
 const fakeAcp = join(import.meta.dir, "../fixtures/fake-acp.mjs");
 const repoRoot = join(import.meta.dir, "../..");
@@ -31,7 +31,7 @@ async function fixture(
     token?: string | null;
     clientId?: string;
     observability?: string;
-    runInputs?: { inputId: string; name: string; bytes: Uint8Array }[];
+    runInputs?: { inputId: string; name: string; mediaType?: ExecutorRunInput["mediaType"]; bytes: Uint8Array }[];
   } = {},
 ) {
   const runDir = await mkdtemp(join(tmpdir(), "afc-v3-serve-"));
@@ -155,10 +155,56 @@ describe("v3 serve：task-space / 日志 / 归档", () => {
     await waitFor(() => stub.results().length >= 1);
     expect(stub.results()[0]?.status).toBe("succeeded");
     const file = join(task.taskSpacePath, "inputs", "01-界面截图.png");
-    expect(new Uint8Array(await Bun.file(file).arrayBuffer())).toEqual(bytes);
+    expect(new Uint8Array(await Bun.file(file).arrayBuffer())).toEqual(new Uint8Array(bytes));
     expect((await stat(file)).mode & 0o777).toBe(0o400);
     const poll = stub.requests.find((request) => request.path.endsWith("/poll"));
-    expect(poll?.headers["x-executor-capabilities"]).toBe("run-inputs,file-preview-images,subagent-observability");
+    expect(poll?.headers["x-executor-capabilities"]).toBe(
+      "run-inputs,run-input-attachments,file-preview-images,subagent-observability",
+    );
+    stub.setStop(true);
+    expect(await child.exited).toBe(0);
+    stub.server.stop(true);
+  }, 40_000);
+
+  test("通用附件：md/zip/octet-stream 按服务端清洗名落盘、保留扩展名/unicode、0400，不执行不解压", async () => {
+    const md = new TextEncoder().encode("# 说明\n");
+    const zip = new Uint8Array([0x50, 0x4b, 0x03, 0x04, ...new TextEncoder().encode("../escape.txt")]);
+    const binary = new Uint8Array([0x00, 0xff, 0x01]);
+    const { stub, task, child } = await fixture({
+      runInputs: [
+        { inputId: "in-md", name: "说明 v2.md", mediaType: "text/markdown", bytes: md },
+        { inputId: "in-zip", name: "归档.2026.tar.ZIP", mediaType: "application/zip", bytes: zip },
+        { inputId: "in-bin", name: "数据.bin", mediaType: "application/octet-stream", bytes: binary },
+      ],
+      observability: "[observability.http]\nport = 0\n",
+    });
+    await waitFor(() => stub.results().length >= 1);
+    expect(stub.results()[0]?.status).toBe("succeeded");
+    const dir = join(task.taskSpacePath, "inputs");
+    const expected: [string, Uint8Array][] = [
+      ["说明 v2.md", md],
+      ["归档.2026.tar.ZIP", zip],
+      ["数据.bin", binary],
+    ];
+    expect((await readdir(dir)).sort()).toEqual(expected.map(([name]) => name).sort());
+    for (const [name, bytes] of expected) {
+      const file = join(dir, name);
+      expect(new Uint8Array(await Bun.file(file).arrayBuffer())).toEqual(new Uint8Array(bytes));
+      expect((await stat(file)).mode & 0o777).toBe(0o400);
+    }
+    expect(existsSync(join(task.taskSpacePath, "escape.txt"))).toBe(false);
+    const poll = stub.requests.find((request) => request.path.endsWith("/poll"));
+    expect(poll?.headers["x-executor-capabilities"]).toBe(
+      "run-inputs,run-input-attachments,file-preview-images,subagent-observability",
+    );
+    const downloads = stub.requests
+      .filter((request) => request.method === "GET" && request.path.includes("/runs/run-v3/inputs/"))
+      .map((request) => request.path);
+    expect(downloads.sort()).toEqual([
+      "/api/v1/executor/runs/run-v3/inputs/in-bin",
+      "/api/v1/executor/runs/run-v3/inputs/in-md",
+      "/api/v1/executor/runs/run-v3/inputs/in-zip",
+    ]);
     stub.setStop(true);
     expect(await child.exited).toBe(0);
     stub.server.stop(true);
@@ -170,7 +216,9 @@ describe("v3 serve：task-space / 日志 / 归档", () => {
     });
     await waitFor(() => stub.results().length >= 1);
     const poll = stub.requests.find((request) => request.path.endsWith("/poll"));
-    expect(poll?.headers["x-executor-capabilities"]).toBe("run-inputs,workspace-files,file-preview-images,subagent-observability");
+    expect(poll?.headers["x-executor-capabilities"]).toBe(
+      "run-inputs,run-input-attachments,workspace-files,file-preview-images,subagent-observability",
+    );
     stub.setStop(true);
     expect(await child.exited).toBe(0);
     stub.server.stop(true);
@@ -182,7 +230,7 @@ describe("v3 serve：task-space / 日志 / 归档", () => {
     });
     await waitFor(() => stub.results().length >= 1);
     const poll = stub.requests.find((request) => request.path.endsWith("/poll"));
-    expect(poll?.headers["x-executor-capabilities"]).toBe("run-inputs");
+    expect(poll?.headers["x-executor-capabilities"]).toBe("run-inputs,run-input-attachments");
     stub.setStop(true);
     expect(await child.exited).toBe(0);
     stub.server.stop(true);

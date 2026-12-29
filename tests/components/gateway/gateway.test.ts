@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { HttpScheduler } from "../../../src/components/gateway/gateway.ts";
+import {
+  HttpScheduler,
+  RUN_INPUT_ATTACHMENTS_CAPABILITY,
+  RUN_INPUTS_CAPABILITY,
+} from "../../../src/components/gateway/gateway.ts";
 import { HttpTransport } from "../../../src/components/gateway/transport.ts";
 import { GatewayError } from "../../../src/components/gateway/errors.ts";
 import { StubScheduler } from "../../support/stub-scheduler.ts";
@@ -54,7 +58,7 @@ describe("poll", () => {
       finished: [{ taskId: "t-fin", attempt: 1, finishedAt: "2026-11-10T00:01:00Z" }],
     });
     const body = stub.requests[0]?.body;
-    expect(stub.requests[0]?.headers["x-executor-capabilities"]).toBe("run-inputs");
+    expect(stub.requests[0]?.headers["x-executor-capabilities"]).toBe("run-inputs,run-input-attachments");
     expect(body?.capacity).toEqual({ free: 2 });
     expect((body?.running as unknown[])[0]).toMatchObject({ taskId: "t-run", instanceId: "i-1" });
     expect((body?.finished as unknown[])[0]).toEqual({ taskId: "t-fin", attempt: 1, finishedAt: "2026-11-10T00:01:00Z" });
@@ -70,7 +74,32 @@ describe("poll", () => {
       retry: { baseMs: 1, sleep: async () => undefined },
     });
     await gateway.poll(emptyPoll);
-    expect(stub.requests[0]?.headers["x-executor-capabilities"]).toBe("run-inputs,workspace-files");
+    expect(stub.requests[0]?.headers["x-executor-capabilities"]).toBe(
+      "run-inputs,run-input-attachments,workspace-files",
+    );
+    await stub.close();
+  });
+
+  test("能力常量与固定前缀：extra 含既有 token 不重复、顺序固定", async () => {
+    expect(RUN_INPUTS_CAPABILITY).toBe("run-inputs");
+    expect(RUN_INPUT_ATTACHMENTS_CAPABILITY).toBe("run-input-attachments");
+    const stub = new StubScheduler({ token: "t" });
+    const transport = new HttpTransport({ baseUrl: stub.url, token: "t" });
+    const gateway = new HttpScheduler({
+      transport,
+      extraCapabilities: [
+        RUN_INPUT_ATTACHMENTS_CAPABILITY,
+        RUN_INPUTS_CAPABILITY,
+        "workspace-files",
+        "workspace-files",
+        "",
+      ],
+      retry: { baseMs: 1, sleep: async () => undefined },
+    });
+    await gateway.poll(emptyPoll);
+    expect(stub.requests[0]?.headers["x-executor-capabilities"]).toBe(
+      "run-inputs,run-input-attachments,workspace-files",
+    );
     await stub.close();
   });
 
@@ -228,6 +257,28 @@ describe("EXE-06/07 初始资料", () => {
     };
     await expect(gateway.downloadRunInput(ref)).rejects.toMatchObject({ code: "protocol_error" });
     expect(stub.requests).toHaveLength(0);
+    await stub.close();
+  });
+
+  test("通用附件列表与下载：md/zip/octet-stream 原样返回元数据与字节", async () => {
+    const { stub, gateway } = setup();
+    const md = new TextEncoder().encode("# 初始化说明\n");
+    const zip = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00]);
+    const binary = new Uint8Array([0x00, 0x01, 0xff]);
+    stub.setRunInputs(runId, [
+      { inputId: "in-md", name: "说明 v2.MD", mediaType: "text/markdown", bytes: md },
+      { inputId: "in-zip", name: "归档.2026.tar.zip", mediaType: "application/zip", bytes: zip },
+      { inputId: "in-bin", name: "数据.bin", mediaType: "application/octet-stream", bytes: binary },
+    ]);
+    const refs = await gateway.listRunInputs(runId);
+    expect(refs.map((ref) => [ref.inputId, ref.name, ref.mediaType, ref.sizeBytes])).toEqual([
+      ["in-md", "说明 v2.MD", "text/markdown", md.byteLength],
+      ["in-zip", "归档.2026.tar.zip", "application/zip", zip.byteLength],
+      ["in-bin", "数据.bin", "application/octet-stream", binary.byteLength],
+    ]);
+    expect(await gateway.downloadRunInput(refs[0]!)).toEqual(md);
+    expect(await gateway.downloadRunInput(refs[1]!)).toEqual(zip);
+    expect(await gateway.downloadRunInput(refs[2]!)).toEqual(binary);
     await stub.close();
   });
 

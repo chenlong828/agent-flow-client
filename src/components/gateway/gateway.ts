@@ -23,7 +23,7 @@ export type GatewayOptions = {
   pollTimeoutMs?: number;
   retry?: RetryOptions;
   audit?: (event: string, detail?: Record<string, unknown>) => void;
-  /** 额外能力 token；`run-inputs` 始终声明，由组合根按已启动的能力追加。 */
+  /** 额外能力 token；`run-inputs`、`run-input-attachments` 始终声明，由组合根按已启动的能力追加。 */
   extraCapabilities?: readonly string[];
 };
 
@@ -33,10 +33,12 @@ const PACKAGE_TIMEOUT_MS = 60_000;
 const SESSION_LOG_TIMEOUT_MS = 120_000;
 const ARCHIVE_TIMEOUT_MS = 300_000;
 const RUN_INPUT_TIMEOUT_MS = 120_000;
-const RUN_INPUTS_CAPABILITY = "run-inputs";
+export const RUN_INPUTS_CAPABILITY = "run-inputs";
+export const RUN_INPUT_ATTACHMENTS_CAPABILITY = "run-input-attachments";
 
+/** poll 能力头：固定前缀 `run-inputs,run-input-attachments`，再按 extraCapabilities 去重追加。 */
 function capabilityHeaders(extra: readonly string[] | undefined): Record<string, string> {
-  const tokens = [RUN_INPUTS_CAPABILITY];
+  const tokens = [RUN_INPUTS_CAPABILITY, RUN_INPUT_ATTACHMENTS_CAPABILITY];
   for (const token of extra ?? []) {
     if (token !== "" && !tokens.includes(token)) tokens.push(token);
   }

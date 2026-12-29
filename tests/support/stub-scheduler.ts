@@ -92,7 +92,7 @@ export class StubScheduler {
     else this.#nonTerminalRuns.add(runId);
   }
 
-  /** `EXE-06/07`：为某 run 预置图片；`downloadPath` 默认指向标准端点。 */
+  /** `EXE-06/07`：为某 run 预置初始资料（图片/通用附件）；`downloadPath` 默认指向标准端点。 */
   setRunInputs(
     runId: string,
     inputs: { inputId: string; name: string; mediaType?: ExecutorRunInput["mediaType"]; bytes: Uint8Array; downloadPath?: string }[],

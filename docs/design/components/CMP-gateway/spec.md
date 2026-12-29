@@ -3,7 +3,7 @@ layer: design
 module: execution-plane
 component: CMP-gateway
 status: active
-updated: 2026-12-23
+updated: 2026-12-29
 ---
 
 # CMP-gateway 组件规格（v3）
@@ -15,7 +15,7 @@ updated: 2026-12-23
 ## 1. 职责与边界
 
 - **单元 / 层**：组件；L0 基础设施；HTTP 防腐层。
-- **负责**：五端点 `poll`/`reportResult`/`downloadPackage`/`uploadSessionLog`/`uploadArchive`，加法端点 `listRunInputs`/`downloadRunInput`（`EXE-06/07`）；Bearer 鉴权与开发期 `X-Client-Id` 自报身份；`X-Executor-Protocol: 3`；超时/重试；HTTP 错误信封归一；poll 能力头（`run-inputs` + 组合根注入的额外 token）。
+- **负责**：五端点 `poll`/`reportResult`/`downloadPackage`/`uploadSessionLog`/`uploadArchive`，加法端点 `listRunInputs`/`downloadRunInput`（`EXE-06/07`）；Bearer 鉴权与开发期 `X-Client-Id` 自报身份；`X-Executor-Protocol: 3`；超时/重试；HTTP 错误信封归一；poll 能力头（固定前缀 `run-inputs,run-input-attachments` + 组合根注入的额外 token）。
 - **不负责**：任务状态机（executor）、结果语义（result）、进程/文件（runtime/workspace/assets）、调度器内部任务列表。
 - **变化轴**：调度器协议。
 
@@ -32,7 +32,7 @@ updated: 2026-12-23
 | `downloadRunInput(ref)` | `GET {ref.downloadPath}`（`getBytes`，120s，5xx/网络退避）；路径必须匹配 `/runs/{runId}/inputs/{inputId}` 且 `inputId` 一致 | `Uint8Array` | `protocol_error`、`input_not_found`、`unreachable`、`timeout` |
 
 - 公共头：`Authorization: Bearer <token>`、`X-Executor-Protocol: 3`、`X-Request-Id`、`X-Client-Id`（总是带，取值见 `CMP-cli` 配置）、`X-Client-Address`（可选，仅服务端展示）。
-- poll 额外带 `X-Executor-Capabilities`：`run-inputs` 始终声明（`C-18`）；`extraCapabilities` 由组合根按已启动的能力注入，工作区文件面开启且观测 HTTP 启动成功时追加 `workspace-files`（`C-20`），观测 HTTP 启动成功时追加 `file-preview-images`（`C-21`，与 `workspace_files_enabled` 无关）；只给 poll 带，其它请求不带。
+- poll 额外带 `X-Executor-Capabilities`：固定前缀 `run-inputs,run-input-attachments` 始终声明（`C-18`/`C-22`，导出常量 `RUN_INPUTS_CAPABILITY`/`RUN_INPUT_ATTACHMENTS_CAPABILITY`），再由 `extraCapabilities` 按组合根已启动能力去重追加（工作区文件面开启且观测 HTTP 启动成功时 `workspace-files`（`C-20`）、观测 HTTP 启动成功时 `file-preview-images`（`C-21`）、`subagent-observability`）；只给 poll 带，其它请求不带；`pollExtraCapabilities`/`CMP-cli` 不重复塞附件能力。
 - 没有 `runId`/`register`/`heartbeat`/`claim`/`renew`/`bindSession`；`clientId` 只作为请求头，不在本地持久化，也不读服务端回写。
 - HTTP 状态与 JSON 信封不进入端口；错误码闭集：`unsupported_protocol`、`unauthorized`、`task_not_found`、`run_not_found`、`package_not_found`、`session_log_missing`、`invalid_state`、`invalid_archive`、`payload_too_large`、`unreachable`、`timeout`、`protocol_error`。
 - 二进制上传必须带 `Content-Length`；`bytes`/`sha256` 一律指压缩后内容。
@@ -48,7 +48,7 @@ updated: 2026-12-23
 6. `P-04` 的 `404` 由调用方丢弃上传与结果，`413` 由调用方转「空日志 + 失败结果」流程。
 7. 有 token 时 `Bearer` 与 `X-Client-Id` 同时带；优先关系由服务端判定，客户端不因 401 自动降级或切模式。
 8. 凭据不进日志/结果/错误 message。
-9. 初始资料解析是白名单：`mediaType` 只接受四种图片、`sizeBytes` 为正整数、`sha256` 为 64 位小写 hex、`downloadPath` 精确等于 `/runs/{runId}/inputs/{inputId}`；任一不符即 `protocol_error`，不猜测、不降级。
+9. 初始资料解析是白名单：`mediaType` 只接受 7 类闭集（4 种图片 `image/png`/`image/jpeg`/`image/webp`/`image/gif` + 通用附件 `text/markdown`/`application/zip`/`application/octet-stream`），其他/空/未知/非字符串（含大小写差异、带参数如 `text/markdown; charset=utf-8`、相似前缀）一律 `GatewayError("protocol_error", "初始资料类型不受支持：<值>")`，不做前缀猜测、不降级；`sizeBytes` 为正整数、`sha256` 为 64 位小写 hex、`downloadPath` 精确等于 `/runs/{runId}/inputs/{inputId}`；任一不符即 `protocol_error`。
 10. `EXE-06` 的 404 只有在不是 `run_not_found` 时才按「旧服务端无此端点」处理；run 不存在仍让任务失败。
 
 ## 4. 依赖与分层
@@ -69,7 +69,8 @@ updated: 2026-12-23
 |---|---|---|
 | 传输 | 头、错误码、超时、重试 | `tests/components/gateway/transport.test.ts` |
 | 身份 | 五端点 `X-Client-Id`/地址头、Bearer 共存 | `tests/components/gateway/transport.test.ts`、`tests/scenarios/v3-serve.test.ts` |
-| poll | 请求形状、stop/cancelInstances、能力头（run-inputs + extraCapabilities） | `tests/components/gateway/gateway.test.ts` |
+| poll | 请求形状、stop/cancelInstances、能力头固定前缀 `run-inputs,run-input-attachments` 与 extraCapabilities 去重/顺序 | `tests/components/gateway/gateway.test.ts` |
+| 初始资料 | `EXE-06/07` 7 类 `mediaType` 严格白名单（未知/空/大小写/带参数/相似前缀/非字符串拒绝）、列表/下载原样返回元数据与字节、附件（md/zip/octet-stream）列表与下载、旧服务端 404 兼容、`downloadPath` 校验 | `tests/components/gateway/gateway.test.ts`、`tests/components/gateway/wire.test.ts`、`tests/scenarios/v3-serve.test.ts` |
 | result | 首份/重复/404 | 同上 |
 | package | 200/304/404 | 同上 |
 | 端到端 | poll 循环、并发、取消、finished | `tests/scenarios/v2-serve.test.ts` |

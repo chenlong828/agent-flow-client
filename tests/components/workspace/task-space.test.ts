@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { mkdtemp, readdir, realpath, stat, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -101,6 +102,47 @@ describe("task-space 初始资料（EXE-06/07）", () => {
     await symlink(outside, join(path, "inputs", "evil.png"));
     await expect(workspace.inputs.stat(path, "evil.png")).rejects.toMatchObject({ code: "path_escape" });
     await expect(workspace.inputs.write(path, "evil.png", new Uint8Array([1]))).rejects.toMatchObject({ code: "path_escape" });
+  });
+
+  test("通用附件名：保留扩展名/多后缀/大写/unicode，内容原样写入 0400（不解压/不执行）", async () => {
+    const { path, workspace } = await space();
+    const zipBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, ...new TextEncoder().encode("../escape.txt")]);
+    const cases: [string, Uint8Array][] = [
+      ["说明 v2.md", new TextEncoder().encode("# 标题\n正文\n")],
+      ["归档.2026.tar.ZIP", zipBytes],
+      ["README.MD", new TextEncoder().encode("readme\n")],
+      ["无扩展名附件", new Uint8Array([0x01, 0x02])],
+    ];
+    for (const [name, bytes] of cases) {
+      await workspace.inputs.write(path, name, bytes);
+      const file = join(path, "inputs", name);
+      expect(new Uint8Array(await Bun.file(file).arrayBuffer())).toEqual(new Uint8Array(bytes));
+      expect((await stat(file)).mode & 0o777).toBe(0o400);
+      expect(await workspace.inputs.stat(path, name)).toEqual({ size: bytes.byteLength });
+    }
+    expect((await readdir(join(path, "inputs"))).sort()).toEqual(cases.map(([name]) => name).sort());
+    expect(existsSync(join(path, "inputs", "escape.txt"))).toBe(false);
+  });
+
+  test("附件名安全边界不因扩展名放松：路径穿越/隐藏名/分隔符/控制字符/超长一律 path_escape", async () => {
+    const { path, workspace } = await space();
+    const names = [
+      "../evil.md",
+      ".hidden.zip",
+      "sub/evil.zip",
+      "sub\\evil.md",
+      "/tmp/abs.md",
+      "ctrl\u0001name.zip",
+      `${"a".repeat(256)}.md`,
+    ];
+    for (const name of names) {
+      await expect(workspace.inputs.write(path, name, new Uint8Array([1]))).rejects.toMatchObject({ code: "path_escape" });
+      await expect(workspace.inputs.stat(path, name)).rejects.toMatchObject({ code: "path_escape" });
+    }
+    const inputsDir = join(path, "inputs");
+    if (existsSync(inputsDir)) expect(await readdir(inputsDir)).toEqual([]);
+    expect(existsSync(join(path, "evil.md"))).toBe(false);
+    expect(existsSync(join(path, ".hidden.zip"))).toBe(false);
   });
 
   test("inputs 目录本身是符号链接：拒绝", async () => {

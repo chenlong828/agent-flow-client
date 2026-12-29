@@ -302,6 +302,12 @@ config → observability → store → workspace → assets → runtime → gate
 - `observer-setup` 接收可选 `dshHome`/`sessionActive` 并透传到 `ObserverDeps`；`serve-compose` 注入 `config.acp.dshHome` 与 `AcpRuntime.hasActiveSession` 延迟引用；`setupObserver` 单测覆盖注入后 O-13 可达与活跃状态随 `sessionActive` 变化。
 - 能力头精确断言同步更新：`tests/components/cli/poll-capabilities.test.ts`、`tests/scenarios/v3-serve.test.ts`；新增 `tests/components/observer/subagents.test.ts`（`TC-SUB-003`）覆盖能力声明与降级。
 
+## 初始资料通用附件能力声明（2026-12-29）
+
+- 不新增配置键、不改默认值；`CMP-gateway` 在 poll 能力头固定声明前缀 `run-inputs,run-input-attachments`，`serve-compose` 仍只经 `pollExtraCapabilities` 注入观测相关额外能力（顺序：`workspace-files`（开关开启且观测 HTTP 启动时）、`file-preview-images`、`subagent-observability`；不重复塞入附件/输入能力）。
+- 实际发送形式：默认 `run-inputs,run-input-attachments`；观测 HTTP 启动后 `run-inputs,run-input-attachments,file-preview-images,subagent-observability`；开启工作区文件面时 `run-inputs,run-input-attachments,workspace-files,file-preview-images,subagent-observability`；`extraCapabilities` 中若含既有/重复 token 去重不重复输出。
+- 旧 orchestrator 忽略额外 token，互操作不报错；旧 client 未声明 `run-input-attachments` 仍可接收纯图片运行，含非图片附件启动由编排侧 409 `client_unsupported` 拒绝。断言见 `tests/components/gateway/gateway.test.ts`、`tests/scenarios/v3-serve.test.ts` 与 `tests/components/cli/poll-capabilities.test.ts`（既有 `TC-WSF-110`/`TC-IMG-110` 保持）。
+
 ## 受控内网 HTTP（2026-12-29）
 
 用于跨节点内网部署（`REQ-0107`）：默认安全口径不变，非 loopback `http://` 仅在显式开启开关后允许，且**不豁免 token**。部署拓扑、端口与操作步骤见根 [`cross-node-intranet.md`](../../../../../docs/design/deployments/cross-node-intranet.md)；契约传输口径说明见 [`executor-http-v3`](../../contracts/executor-http-v3.md) §3。

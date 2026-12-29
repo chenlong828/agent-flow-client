@@ -1,8 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { NodeExecutor } from "../../../src/components/executor/executor.ts";
 import type { ExecutorRunInput, TaskRequest } from "../../../src/components/executor/types.ts";
 import { WorkspaceError } from "../../../src/components/workspace/errors.ts";
+import { FileWorkspace } from "../../../src/components/workspace/workspace.ts";
 import { FakeAssets, FakeRunInputs, FakeRuntime, FakeSessionLogs, FakeWorkspace, MemoryJournal } from "./fakes.ts";
 
 function task(overrides: Partial<TaskRequest> = {}): TaskRequest {
@@ -117,10 +122,15 @@ describe("v2 任务执行", () => {
 
 describe("初始资料（EXE-06/07）", () => {
   const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
-  const ref = (inputId: string, name: string, bytes: Uint8Array): ExecutorRunInput => ({
+  const ref = (
+    inputId: string,
+    name: string,
+    bytes: Uint8Array,
+    mediaType: ExecutorRunInput["mediaType"] = "image/png",
+  ): ExecutorRunInput => ({
     inputId,
     name,
-    mediaType: "image/png",
+    mediaType,
     sizeBytes: bytes.byteLength,
     sha256: sha256(bytes),
     downloadPath: `/runs/run-1/inputs/${inputId}`,
@@ -219,6 +229,73 @@ describe("初始资料（EXE-06/07）", () => {
     workspace.inputs.symlinkNames.add("evil.png");
     const result = await executor.executeTask(withRun(), { signal: signal() });
     expect(result.error).toMatchObject({ code: "input_path_invalid", class: "asset" });
+  });
+
+  test("通用附件：md/zip/octet-stream 接收落盘，保留多后缀/大写扩展/unicode/无扩展名", async () => {
+    const md = new TextEncoder().encode("# 说明\n");
+    const zip = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00]);
+    const binary = new Uint8Array([0x00, 0xff, 0x01]);
+    const port = runInputsWith([
+      { ref: ref("in-md", "说明 v2.md", md, "text/markdown"), bytes: md },
+      { ref: ref("in-zip", "归档.2026.tar.ZIP", zip, "application/zip"), bytes: zip },
+      { ref: ref("in-octet", "数据.bin", binary, "application/octet-stream"), bytes: binary },
+      { ref: ref("in-noext", "README", binary, "application/octet-stream"), bytes: binary },
+    ]);
+    const { workspace, runtime, executor } = setup({ runInputs: port });
+    const result = await executor.executeTask(withRun(), { signal: signal() });
+    expect(result.status).toBe("succeeded");
+    expect(workspace.inputs.writes).toEqual([
+      { name: "说明 v2.md", bytes: md.byteLength },
+      { name: "归档.2026.tar.ZIP", bytes: zip.byteLength },
+      { name: "数据.bin", bytes: binary.byteLength },
+      { name: "README", bytes: binary.byteLength },
+    ]);
+    expect(port.downloadCalls).toEqual(["in-md", "in-zip", "in-octet", "in-noext"]);
+    expect(runtime.prompts).toHaveLength(1);
+  });
+
+  test("大小不符：failed(asset) input_checksum_mismatch，不写文件", async () => {
+    const expected = new TextEncoder().encode("abc");
+    const port = runInputsWith([
+      { ref: ref("in-md", "说明.md", expected, "text/markdown"), bytes: new TextEncoder().encode("abcd") },
+    ]);
+    const { workspace, runtime, executor } = setup({ runInputs: port });
+    const result = await executor.executeTask(withRun(), { signal: signal() });
+    expect(result.status).toBe("failed");
+    expect(result.error).toMatchObject({ code: "input_checksum_mismatch", class: "asset" });
+    expect(workspace.inputs.writes).toEqual([]);
+    expect(runtime.prompts).toEqual([]);
+  });
+
+  test("附件名安全：路径穿越/隐藏名/分隔符/超长名称一律 input_path_invalid，不落盘", async () => {
+    const root = await mkdtemp(join(tmpdir(), "afc-exec-inputs-"));
+    const workspaceRoot = join(root, "workspace");
+    await mkdir(workspaceRoot, { recursive: true });
+    const bytes = new TextEncoder().encode("# hi\n");
+    const names = ["../evil.md", ".hidden.zip", "sub/evil.zip", "sub\\evil.md", `${workspaceRoot}/abs.zip`, `${"a".repeat(256)}.md`];
+    for (const [index, name] of names.entries()) {
+      const taskSpacePath = join(workspaceRoot, ".agent-flow", "task", `task-${index}`);
+      const port = runInputsWith([{ ref: ref(`in-${index}`, name, bytes, "text/markdown"), bytes }]);
+      const executor = new NodeExecutor({
+        runtime: new FakeRuntime(),
+        workspace: new FileWorkspace(),
+        assets: new FakeAssets(),
+        sessionLogs: new FakeSessionLogs(),
+        journal: new MemoryJournal(),
+        dshHome: "/tmp/afc-home",
+        maxResultBytes: 1024,
+        runInputs: port,
+        now: () => new Date("2026-11-10T00:00:00.000Z"),
+      });
+      const result = await executor.executeTask(
+        task({ taskId: `task-${index}`, workspacePath: workspaceRoot, taskSpacePath, runId: "run-1" }),
+        { signal: signal() },
+      );
+      expect(result.status).toBe("failed");
+      expect(result.error).toMatchObject({ code: "input_path_invalid", class: "asset" });
+    }
+    expect(existsSync(join(root, "evil.md"))).toBe(false);
+    expect(existsSync(join(workspaceRoot, "evil.md"))).toBe(false);
   });
 
   test("磁盘/权限错误原样抛出：归 workspace，不伪装成下载失败", async () => {

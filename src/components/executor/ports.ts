@@ -125,9 +125,9 @@ export interface WorkspaceInputsPort {
 
 /** 执行面初始资料拉取（`EXE-06/07`，CMP-gateway 实现）。 */
 export interface RunInputPort {
-  /** `EXE-06`：列出本 run 的图片；旧服务端无端点时返回空列表。 */
+  /** `EXE-06`：列出本 run 的初始资料（图片/附件）；旧服务端无端点时返回空列表。 */
   listRunInputs(runId: string): Promise<ExecutorRunInput[]>;
-  /** `EXE-07`：下载单张图片字节；校验由调用方完成。 */
+  /** `EXE-07`：下载单份初始资料字节；校验由调用方完成。 */
   downloadRunInput(ref: ExecutorRunInput): Promise<Uint8Array>;
 }
 
