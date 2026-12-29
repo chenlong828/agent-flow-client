@@ -2,7 +2,7 @@
 layer: design
 module: execution-plane
 status: current
-updated: 2026-12-27
+updated: 2026-12-29
 contract: executor-http-v3
 protocolVersion: 3
 supersedes: executor-http-v2
@@ -12,7 +12,7 @@ supersedes: executor-http-v2
 
 > 本文件是调度器仓库权威文件的同步副本：`agent-flow-orchaster/docs/design/contracts/executor-http-v3.md`（交接快照见 `docs/works/2026-11-12-contract-v3-handoff/`）；冲突时以调度器侧为准。
 > 状态：**现行契约**。`P-01`–`P-03` 已实现（2026-11-11）；`P-04`/`P-05`、`taskSpacePath`、归档电平字段随运行编排实现（`T-RUN-06`）。相对 v2 的差异见 §11。
-> 修订：2026-11-12 按 client 评审（`docs/works/2026-11-12-contract-v3-handoff/review.md`）修订 `B-01`–`B-04`、`D-01`–`D-09`；见 §11.4。2026-11-15 修订 `workspacePath` 前置条件，允许根自身是 git 仓库/超项目；见 §11.5。2026-11-19 增 `TaskRequest.confirmation`（review 应急确认）；见 §11.7。2026-12-19 增可选能力 `workspace-files`；见 §11.9。2026-12-23 增可选能力 `file-preview-images`；见 §11.10。2026-12-27 澄清 `resumeSessionId` 缺省即新建 session、回退重入重置上下文可省略；见 §11.11。2026-12-29 增 `usage` 加法可选字段 `cacheReadTokens`/`cacheWriteTokens`/`totalTokens`（`dashboard-stats-v1`，本副本仅最小同步）；见 §11.12。
+> 修订：2026-11-12 按 client 评审（`docs/works/2026-11-12-contract-v3-handoff/review.md`）修订 `B-01`–`B-04`、`D-01`–`D-09`；见 §11.4。2026-11-15 修订 `workspacePath` 前置条件，允许根自身是 git 仓库/超项目；见 §11.5。2026-11-19 增 `TaskRequest.confirmation`（review 应急确认）；见 §11.7。2026-12-19 增可选能力 `workspace-files`；见 §11.9。2026-12-23 增可选能力 `file-preview-images`；见 §11.10。2026-12-27 澄清 `resumeSessionId` 缺省即新建 session、回退重入重置上下文可省略；见 §11.11。2026-12-29 增 `usage` 加法可选字段 `cacheReadTokens`/`cacheWriteTokens`/`totalTokens`（`dashboard-stats-v1`，本副本仅最小同步）；见 §11.12。2026-12-29 增受控内网 HTTP + Bearer 部署口径说明（默认仍仅 HTTPS/loopback；不改变请求头、鉴权与错误语义）；见 §3。
 > v2 已由本版取代并归档：`docs/history/works/2026-11-12-contract-v3-handoff/executor-http-v2.md`，不再作为设计依据。v2 → v3 是开发期版本替换，不设兼容窗口、不保留双版本并行期。
 
 **端点**：`poll`（取任务 + 上报在跑状态 + 收停止/取消 + 收归档指令）、`result`（交结果）、`skill-packages`（取制品）、`session-log`（上传会话日志）、`run archive`（上传运行归档）。
@@ -82,7 +82,7 @@ v3 在此之上加两件事：**执行前有 task-space**（工作区内按 run 
 
 ## 3 通用约定
 
-- 传输：HTTP/1.1 或 2，生产必须 HTTPS；`http://` 仅允许 loopback。
+- 传输：HTTP/1.1 或 2，生产必须 HTTPS；`http://` 仅允许 loopback。**受控内网部署口径（2026-12-29）**：client 可显式配置 `[scheduler].allow_insecure_http = true`（默认 `false`，仅配置文件）以允许非 loopback `http://`，仅限可信内网与受控主机使用；该开关不豁免 token 校验，仍必须使用 Harness `client_token` Bearer（服务端 `EXECUTOR_AUTH=on`），并在 `serve` 启动与 `doctor` 输出明文告警；详见 [`CMP-cli` 规格](../components/CMP-cli/spec.md) 与根部署文档 [`cross-node-intranet.md`](../../../../docs/design/deployments/cross-node-intranet.md)。本部署口径不改变既有请求/响应头、鉴权优先级与错误码语义。
 - 格式：请求/响应 `application/json; charset=utf-8`；`P-03` 为 `application/zip`；`P-04` 为 `application/x-ndjson` + `Content-Encoding: gzip`；`P-05` 为 `application/gzip`。
 - 鉴权：`Authorization: Bearer <token>`；token 绑定 `clientId`，不进 URL、日志、结果。
 - **开发期身份旁路**（服务端 `EXECUTOR_AUTH=off`，2026-11-12 追加）：client 可改带 `X-Client-Id: <1–64 个非空白字符>` 声明身份，可选 `X-Client-Address: <1–200 字符>` 声明接入地址；服务端以此放行并自动登记节点。能命中的 Bearer 优先，两者都没有仍返回 `401 unauthorized`。该头只在开发期生效，`EXECUTOR_AUTH=on` 时被忽略；生产部署必须关掉旁路并改用 Bearer（[`2026-11-12-executor-auth-dev-bypass.md`](../../../../agent-flow-orchaster/docs/history/decisions/2026-11-12-executor-auth-dev-bypass.md)）。

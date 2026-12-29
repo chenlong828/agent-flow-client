@@ -140,3 +140,22 @@ updated: 2026-12-29
 | journal/`P-02`/端到端不丢字段 | `CMP-store` / `CMP-gateway` / `CMP-cli` | `tests/components/store/journal.test.ts`、`tests/components/gateway/gateway.test.ts`、`tests/scenarios/s0-exec.test.ts`、`tests/fixtures/fake-acp.mjs` | journal 读回保留五字段；`P-02` 请求体携带新字段；真实形态 DSH 日志端到端结果与 journal 携带 usage | existing（各新增 1 条，通过） |
 
 执行证据（2026-12-29 T2，详见 `task-spaces/20261228-232035/T2-result.md`）：定向 7 文件 59 pass / 0 fail；全量 `bun test` 358 pass / 8 fail（8 项均为既有环境限制：7 项缺 `zip`、1 项主机 PATH 存在 `dsh`，与本次改动无关）；`bun run typecheck`、`bun run docs:check`、`bun run quality:gate` exit 0。真实样本只读核验 3 个 session 与投影缓存 totals 一致、带基线复采为 `null`。
+
+## 9. 受控内网 HTTP 开关专项（`REQ-0107`，2026-12-29）
+
+来源：根需求 [`REQ-0107`](../../../docs/requirements/REQ-0107-cross-node-client-intranet-access.md)、根验证用例 [`WS-TC-0121`](../../../docs/test_matrix/WS-TC-0121-cross-node-client-intranet-access.md)、根部署口径 [`cross-node-intranet.md`](../../../docs/design/deployments/cross-node-intranet.md)；client 侧规格 [`CMP-cli`](components/CMP-cli/spec.md)「受控内网 HTTP（2026-12-29）」。编号重扫（2026-12-29 T5）：`af-client` 既有 `TC-CLT-ENR-1`–`4`（开发期 `X-Client-Id` 自报身份）与 `TC-CONFIG-001`–`006` 均保留；本次按 `TC-CLT-*` 段新增 **`TC-CLT-HTTP-1`–`10`**，与既有 ID 无冲突；新增测试为普通中文标题，T5 不改测试代码，矩阵 ID 作为验收/追溯映射到实际测试块与标题。既有 `TC-CONFIG-001`–`006`、`TC-CLT-ENR-1`–`4`、观测面/传输/场景测试全部作为回归约束保留。
+
+| 用例 | 场景 | 主责组件 | 测试文件 | 测试 ID | 标题/断言摘要 | 状态 |
+|---|---|---|---|---|---|---|
+| N（默认安全口径） | 非 loopback `http://` 未开启开关被拒 | `CMP-cli` | `tests/components/cli/config.test.ts` | `TC-CLT-HTTP-1` | 「默认拒绝非 loopback http；错误提示可显式开启开关」→ `scheduler_insecure_url`/退出 2，消息含 `allow_insecure_http` | existing |
+| R（显式允许） | `allow_insecure_http=true` + token 允许非 loopback HTTP | `CMP-cli` | 同上 | `TC-CLT-HTTP-2` | 「显式开启 + token 允许非 loopback http，暴露字段并归一化 URL」→ `allowInsecureHttp`/`insecureHttp` 为 true、`client_id` 生效、URL 去尾斜杠 | existing |
+| N（token 不豁免） | 开启开关无 token 仍拒绝；`allow_unauthenticated` 显式放行 | `CMP-cli` | 同上 | `TC-CLT-HTTP-3` | 「显式开启但不豁免 token：无 token 仍拒绝；allow_unauthenticated 显式放行」→ `scheduler_token_missing`/2，二者不强制互斥 | existing |
+| N（非法值） | 开关非布尔类型 | `CMP-cli` | 同上 | `TC-CLT-HTTP-4` | 「非法开关值一律 config_invalid/2 且不落入默认值」→ 字符串/数字/数组均 `config_invalid`/2，消息 `[scheduler].allow_insecure_http 必须是布尔值` | existing |
+| R（env 覆盖） | `AF_SCHEDULER_URL` 覆盖同规则 | `CMP-cli` | 同上 | `TC-CLT-HTTP-5` | 「AF_SCHEDULER_URL 覆盖同样受开关约束」→ 未开开关拒绝、开开关无 token 仍拒绝、开开关 + env token 放行 | existing |
+| R（既有回归） | loopback/HTTPS/未配置 URL 不受开关影响 | `CMP-cli` | 同上 | `TC-CLT-HTTP-6` | 「loopback/HTTPS 既有行为不变，开关 true 也不产生 insecureHttp」→ 行为不变、`insecureHttp=false` | existing |
+| R（跨节点组合） | 非 loopback 观测面复用 scheduler token | `CMP-cli` | 同上 | `TC-CLT-HTTP-7` | 「观测面与开关组合：非 loopback bind 使用 scheduler token 回退」→ `bind=0.0.0.0`/LAN `advertise_url`/`workspace_files_enabled=true` 生效、token 回退 | existing |
+| R（启动告警） | `serve` 明文 HTTP warn 不含 token | `CMP-cli` | `tests/components/cli/commands.test.ts` | `TC-CLT-HTTP-8` | 「serve 启动告警：非 loopback 明文 HTTP 输出一条 warn 且不含 token；loopback 不告警」→ 事件 `scheduler.insecure_http`、含 URL/「受控内网」、不含 token | existing |
+| R（doctor warn） | doctor 告警且退出码不变 | `CMP-cli` | 同上 | `TC-CLT-HTTP-9` | 「doctor 非 loopback 明文 HTTP 输出 warn 且退出码不变」→ `[WARN] scheduler.insecure_http`、退出码 0、JSON `status=warn`/`exitCode=0`、不含 token | existing |
+| R（doctor pass） | 未开启/不适用时 pass | `CMP-cli` | 同上 | `TC-CLT-HTTP-10` | 「doctor scheduler.insecure_http：未开启或开关开启但沿用 HTTPS 均为 pass」→ `[PASS]`、退出码 0 | existing |
+
+执行证据（2026-12-29）：T2 实跑 `bun run typecheck`、`bun run quality:gate`、`bun run docs:check` 退出 0；新增配置/告警/doctor 用例与既有配置/doctor/场景用例全部通过（定向 54 pass / 1 既有环境失败 `AF_LLM_BASE_URL`；观测面/传输回归 84 pass；全量 368 pass / 8 既有环境失败）；T4 GPU-dev 实机 `doctor` 输出 `[WARN] scheduler.insecure_http` 且退出 0、`serve` 日志出现 `scheduler.insecure_http` warn 且无 token（证据 `task-spaces/20261229-115933/evidence/t4-config-backup-doctor.txt`、`T4-result.md`）；T5 复跑记录见 `task-spaces/20261229-115933/T5-result.md`。既有测试回归关系：`TC-CONFIG-001`–`004`（配置锚点）、`TC-CONFIG-005`（信号配置）、`TC-CONFIG-006`（`AF_SCHEDULER_URL`）、`TC-CLT-ENR-1`–`4`（开发期自报身份）、观测面配置与 `observability_insecure`、`tests/components/observer/*`/`gateway/*`/`cli/observer-setup.test.ts` 等均未改变语义并通过。

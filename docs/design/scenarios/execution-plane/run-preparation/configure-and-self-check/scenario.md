@@ -2,7 +2,7 @@
 layer: design
 module: execution-plane
 status: designed
-updated: 2026-12-26
+updated: 2026-12-29
 flow: FLOW-CONFIG-001
 scenario: SCN-0002
 domain: 执行面
@@ -61,10 +61,10 @@ tests:
 
 1. **读取**：CLI 参数、环境变量与 `<runDir>/.config`。
 2. **合并**：优先级为 CLI 参数 > 环境变量 > `.config` > 默认值；相对路径以 `<runDir>` 为基准，不做 `~` 展开。
-3. **校验**：检查 TOML 语法、类型、取值范围与安全约束（如 `DSH_HOME` 不得指向 `~/.dsh`、非 loopback 观测地址必须有 token、未知键忽略）。非法即失败，不回退默认。
+3. **校验**：检查 TOML 语法、类型、取值范围与安全约束（如 `DSH_HOME` 不得指向 `~/.dsh`、非 loopback 观测地址必须有 token、非 loopback `http://` 默认拒绝且仅显式 `[scheduler].allow_insecure_http = true` 允许且不豁免 token、未知键忽略）。非法即失败，不回退默认。
 4. **冻结**：启动时生成生效配置快照；运行期修改 `.config` 不切换。
 5. **准备目录**：确认 `DSH_HOME`、`stateRoot` 等目录可写；不创建 session。
-6. **自检**：`doctor` 检查运行目录、`DSH_HOME` 来源与可写性、`state.root`、DSH 入口与版本、模型凭据、调度器地址与身份、信号目录与 server；传入 `--workspace` 时再检查容器布局、子模块、项目根与可写性；同时报告残留 session 与孤儿记录。
+6. **自检**：`doctor` 检查运行目录、`DSH_HOME` 来源与可写性、`state.root`、DSH 入口与版本、模型凭据、调度器地址与身份（含 `scheduler.insecure_http` 明文 HTTP 告警/状态）、信号目录与 server；传入 `--workspace` 时再检查容器布局、子模块、项目根与可写性；同时报告残留 session 与孤儿记录。
 7. **输出**：生效配置（脱敏）、来源、检查项与结论；`doctor --json` 只输出结构化报告。
 8. **失败**：配置错误退出 2，凭据或版本问题退出 3，DSH/状态问题退出 4，工作区或资产问题退出 5，调度器问题退出 6；不静默回退，不启动执行。
 
@@ -97,9 +97,26 @@ UC 到测试文件的完整映射见 [`test-matrix.md`](../../../../test-matrix.
 - 生效配置输出脱敏，凭据只显示“已配置/未配置”。
 - 开发期自报身份：`client_id` 来源为 env/config/hostname，`doctor` 报取值与来源；非法 `client_id` 退出 2；`allow_unauthenticated` 默认关闭。
 - 观测 HTTP 默认只监听 loopback；非 loopback 无 token 时配置拒绝启动。
+- 受控内网 HTTP（`REQ-0107`）：非 loopback `http://` 默认仍 `scheduler_insecure_url` 退出 2；显式 `allow_insecure_http = true` 后才允许且不豁免 token；`serve` 启动与 `doctor` 的 `scheduler.insecure_http` 给出受控内网明文告警（`warn` 不改变退出码、输出不含 token）；loopback/HTTPS 与 `allow_unauthenticated` 既有行为不变。
+- 跨节点观测面配置：非 loopback `bind` 复用 `[scheduler].token` 并通过 `advertise_url` 声明编排侧可达地址；观测面与编排侧严格 Bearer 口径见根 [`cross-node-intranet.md`](../../../../../../../docs/design/deployments/cross-node-intranet.md)。
+
+受控内网 HTTP 补充映射（编号与完整断言见 [`test-matrix.md`](../../../../test-matrix.md) §9，`TC-CLT-HTTP-1`–`10`）：
+
+| 项 | 测试 ID | 断言摘要 |
+|---|---|---|
+| 默认拒绝 | `TC-CLT-HTTP-1` | 非 loopback `http://` 未开开关仍 `scheduler_insecure_url`/2，提示可显式开启 |
+| 显式开启 | `TC-CLT-HTTP-2` | 开关 true + token 允许非 loopback HTTP，`allowInsecureHttp`/`insecureHttp` 字段正确、URL 归一化 |
+| token 不豁免 | `TC-CLT-HTTP-3` | 开关 true 无 token 仍 `scheduler_token_missing`/2；`allow_unauthenticated=true` 显式放行 |
+| 非法值 | `TC-CLT-HTTP-4` | 非布尔值 `config_invalid`/2 精确消息，不静默回退 |
+| env 覆盖 | `TC-CLT-HTTP-5` | `AF_SCHEDULER_URL` 覆盖同样受开关与 token 约束 |
+| 既有回归 | `TC-CLT-HTTP-6` | loopback/HTTPS/未配置 url 在开关 true/false 下行为不变 |
+| 观测面组合 | `TC-CLT-HTTP-7` | `allow_insecure_http=true` + 非 loopback bind 观测面 + token 复用通过 |
+| 启动告警 | `TC-CLT-HTTP-8` | `serve` 输出一条 `warn` 事件 `scheduler.insecure_http`（含 URL、不含 token），loopback 不告警 |
+| doctor 告警 | `TC-CLT-HTTP-9` | `doctor` 输出 `[WARN] scheduler.insecure_http`，退出码 0、JSON `status=warn`、不含 token |
+| doctor pass | `TC-CLT-HTTP-10` | 未开启或开关开启但沿用 HTTPS/loopback 时为 `[PASS]` |
 
 ## 6. 覆盖范围
 
-配置加载、优先级、校验、冻结与 `doctor` 的可判定结论；`--workspace` 的容器诊断；开发期自报身份的取值与来源。
+配置加载、优先级、校验、冻结与 `doctor` 的可判定结论；`--workspace` 的容器诊断；开发期自报身份的取值与来源；受控内网 HTTP 开关解析/校验/告警/`doctor` 检查与跨节点配置组合（`REQ-0107`，测试映射 `TC-CLT-HTTP-1`–`10`）。
 
 不覆盖：热加载、多实例 home 派生与回收（OQ-009）、凭据签发、安装打包、界面。

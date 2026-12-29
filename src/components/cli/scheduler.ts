@@ -6,7 +6,10 @@ import { isValidClientId, resolveClientIdentity } from "./client-identity.ts";
 const PROTOCOL_VERSION = "2026-11-07.1";
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "[::1]", "localhost"]);
 
-function parseSchedulerUrl(rawUrl: string): { url: URL; loopback: boolean } {
+function parseSchedulerUrl(
+  rawUrl: string,
+  allowInsecureHttp: boolean,
+): { url: URL; loopback: boolean; insecureHttp: boolean } {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
@@ -14,10 +17,15 @@ function parseSchedulerUrl(rawUrl: string): { url: URL; loopback: boolean } {
     throw new ConfigError("config_invalid", `[scheduler].url 不是合法 URL：${rawUrl}`, 2);
   }
   const loopback = LOOPBACK_HOSTS.has(parsed.hostname);
-  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && loopback)) {
-    throw new ConfigError("scheduler_insecure_url", "scheduler.url 必须 HTTPS（http 仅允许 loopback）", 2);
+  const insecureHttp = parsed.protocol === "http:" && !loopback;
+  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && (loopback || allowInsecureHttp))) {
+    throw new ConfigError(
+      "scheduler_insecure_url",
+      "scheduler.url 必须 HTTPS（http 仅允许 loopback）；受控内网可显式设 [scheduler].allow_insecure_http = true",
+      2,
+    );
   }
-  return { url: parsed, loopback };
+  return { url: parsed, loopback, insecureHttp };
 }
 
 function nonEmpty(value: string | undefined): string | undefined {
@@ -42,10 +50,19 @@ function schedulerToken(
 
 /** `[scheduler].allow_unauthenticated` 只接受布尔值；缺省 false。 */
 function allowUnauthenticatedOf(table: RawTable): boolean {
-  const value = table.allow_unauthenticated;
+  return booleanOf(table, "allow_unauthenticated");
+}
+
+/** `[scheduler].allow_insecure_http` 只接受布尔值；缺省 false；不豁免 token 校验。 */
+function allowInsecureHttpOf(table: RawTable): boolean {
+  return booleanOf(table, "allow_insecure_http");
+}
+
+function booleanOf(table: RawTable, key: "allow_unauthenticated" | "allow_insecure_http"): boolean {
+  const value = table[key];
   if (value === undefined) return false;
   if (typeof value !== "boolean") {
-    throw new ConfigError("config_invalid", "[scheduler].allow_unauthenticated 必须是布尔值", 2);
+    throw new ConfigError("config_invalid", `[scheduler].${key} 必须是布尔值`, 2);
   }
   return value;
 }
@@ -79,6 +96,7 @@ export function resolveScheduler(
   const rawUrl = schedulerUrl(table, env);
   const { token, tokenSource } = schedulerToken(table, env);
   const allowUnauthenticated = allowUnauthenticatedOf(table);
+  const allowInsecureHttp = allowInsecureHttpOf(table);
   const identity = identityOf(table, env, hostname);
 
   if (rawUrl === undefined) {
@@ -89,11 +107,13 @@ export function resolveScheduler(
       tokenSource: "none",
       ...identity,
       allowUnauthenticated,
+      allowInsecureHttp,
+      insecureHttp: false,
       protocolVersion: PROTOCOL_VERSION,
     };
   }
 
-  const { url: parsed, loopback } = parseSchedulerUrl(rawUrl);
+  const { url: parsed, loopback, insecureHttp } = parseSchedulerUrl(rawUrl, allowInsecureHttp);
   if (token === null && !loopback && !allowUnauthenticated) {
     throw new ConfigError(
       "scheduler_token_missing",
@@ -107,6 +127,8 @@ export function resolveScheduler(
     tokenSource,
     ...identity,
     allowUnauthenticated,
+    allowInsecureHttp,
+    insecureHttp,
     protocolVersion: PROTOCOL_VERSION,
   };
 }

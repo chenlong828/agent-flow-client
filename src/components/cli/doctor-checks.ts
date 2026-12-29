@@ -90,32 +90,63 @@ function configChecks(config: AppConfig, homeDir: string): CheckResult[] {
       status: config.scheduler.url === null ? "warn" : "pass",
       detail: config.scheduler.url ?? "未配置（serve 需要）",
     },
+    ...schedulerChecks(config),
+  ];
+}
+
+/** `scheduler.*` 检查：明文 HTTP 告警、身份、token 与身份方式。 */
+function schedulerChecks(config: AppConfig): CheckResult[] {
+  const { scheduler } = config;
+  const tokenMissing = scheduler.token === null;
+  const insecureHttpCheck: CheckResult =
+    scheduler.insecureHttp
+      ? {
+          id: "scheduler.insecure_http",
+          title: "调度器明文 HTTP",
+          status: "warn",
+          detail: `${scheduler.url}（非 loopback 明文 HTTP；Bearer/token 明文传输，仅限受控内网）`,
+          remediation: "确认位于受控内网且已配置 token；不可信网络改用 HTTPS",
+        }
+      : {
+          id: "scheduler.insecure_http",
+          title: "调度器明文 HTTP",
+          status: "pass",
+          detail: scheduler.allowInsecureHttp
+            ? "allow_insecure_http=true（当前 URL 不适用，仅非 loopback http:// 生效）"
+            : "未开启（非 loopback http:// 将被拒绝）",
+        };
+  return [
+    insecureHttpCheck,
     {
       id: "scheduler.client_id",
       title: "调度器客户端身份",
-      status: isValidClientId(config.scheduler.clientId) ? "pass" : "fail",
-      detail: `${config.scheduler.clientId}（来源 ${config.scheduler.clientIdSource}）`,
-      ...(isValidClientId(config.scheduler.clientId)
+      status: isValidClientId(scheduler.clientId) ? "pass" : "fail",
+      detail: `${scheduler.clientId}（来源 ${scheduler.clientIdSource}）`,
+      ...(isValidClientId(scheduler.clientId)
         ? {}
         : { remediation: "改为 1–64 个不含空白/控制字符的稳定值（AF_CLIENT_ID 或 [scheduler].client_id）" }),
     },
     {
       id: "scheduler.token",
       title: "调度器 token",
-      status: config.scheduler.token === null ? "warn" : "pass",
-      detail:
-        config.scheduler.token === null
-          ? `未配置${config.scheduler.allowUnauthenticated ? "（allow_unauthenticated=true，靠 X-Client-Id 自报身份）" : "（仅 loopback 可用，或开发期设 allow_unauthenticated = true）"}`
-          : `已配置（来源 ${config.scheduler.tokenSource}）`,
+      status: tokenMissing ? "warn" : "pass",
+      detail: tokenMissing
+        ? `未配置${scheduler.allowUnauthenticated ? "（allow_unauthenticated=true，靠 X-Client-Id 自报身份）" : "（仅 loopback 可用，或开发期设 allow_unauthenticated = true）"}`
+        : `已配置（来源 ${scheduler.tokenSource}）`,
+      ...(tokenMissing
+        ? { remediation: "非 loopback 必须配置 token（AF_SCHEDULER_TOKEN 或 [scheduler].token）；allow_insecure_http 不豁免 token；严格 Bearer 需服务端 EXECUTOR_AUTH=on 并登记 token" }
+        : {}),
     },
     {
       id: "scheduler.identity",
       title: "调度器身份方式",
-      status: config.scheduler.token === null ? "warn" : "pass",
-      detail:
-        config.scheduler.token === null
-          ? "以 X-Client-Id 自报身份（开发期）；服务端 EXECUTOR_AUTH=on 时会返回 401"
-          : `Bearer（X-Client-Id 同时附带：${config.scheduler.clientId}）`,
+      status: tokenMissing ? "warn" : "pass",
+      detail: tokenMissing
+        ? "以 X-Client-Id 自报身份（开发期）；服务端 EXECUTOR_AUTH=on 时会返回 401"
+        : `Bearer（X-Client-Id 同时附带：${scheduler.clientId}）`,
+      ...(tokenMissing
+        ? { remediation: "严格 Bearer 需配置 token 且服务端 EXECUTOR_AUTH=on（令牌经 API-41 登记）；allow_insecure_http 不豁免 token" }
+        : {}),
     },
   ];
 }

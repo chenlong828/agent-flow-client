@@ -406,3 +406,151 @@ describe("TC-CONFIG-006 AF_SCHEDULER_URL 覆盖", () => {
     expect(bad?.code).toBe("scheduler_token_missing");
   });
 });
+
+describe("受控内网 HTTP 开关 allow_insecure_http", () => {
+  test("默认拒绝非 loopback http；错误提示可显式开启开关", async () => {
+    const { runDir, homeDir } = await fixture(`
+[scheduler]
+url = "http://10.20.43.132:3101"
+token = "t"
+`);
+    const error = await loadConfig({ runDir, env: {}, homeDir }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(ConfigError);
+    expect((error as ConfigError).code).toBe("scheduler_insecure_url");
+    expect((error as ConfigError).exitCode).toBe(2);
+    expect((error as ConfigError).message).toContain("allow_insecure_http");
+  });
+
+  test("显式开启 + token 允许非 loopback http，暴露字段并归一化 URL", async () => {
+    const { runDir, homeDir } = await fixture(`
+[scheduler]
+url = "http://10.20.43.132:3101/"
+token = "node-token"
+client_id = "gpu-dev-01"
+allow_insecure_http = true
+`);
+    const config = await loadConfig({ runDir, env: {}, homeDir, hostname: "dev-mac-01" });
+    expect(config.scheduler.url).toBe("http://10.20.43.132:3101");
+    expect(config.scheduler.allowInsecureHttp).toBe(true);
+    expect(config.scheduler.insecureHttp).toBe(true);
+    expect(config.scheduler.token).toBe("node-token");
+    expect(config.scheduler.clientId).toBe("gpu-dev-01");
+  });
+
+  test("显式开启但不豁免 token：无 token 仍拒绝；allow_unauthenticated 显式放行", async () => {
+    const { runDir, homeDir } = await fixture(`
+[scheduler]
+url = "http://10.20.43.132:3101"
+allow_insecure_http = true
+`);
+    const missing = await loadConfig({ runDir, env: {}, homeDir }).catch((caught: unknown) => caught);
+    expect(missing).toBeInstanceOf(ConfigError);
+    expect((missing as ConfigError).code).toBe("scheduler_token_missing");
+    expect((missing as ConfigError).exitCode).toBe(2);
+
+    await writeFile(
+      join(runDir, ".config"),
+      `[scheduler]\nurl = "http://10.20.43.132:3101"\nallow_insecure_http = true\nallow_unauthenticated = true\n`,
+    );
+    const config = await loadConfig({ runDir, env: {}, homeDir });
+    expect(config.scheduler.url).toBe("http://10.20.43.132:3101");
+    expect(config.scheduler.token).toBeNull();
+    expect(config.scheduler.allowInsecureHttp).toBe(true);
+    expect(config.scheduler.allowUnauthenticated).toBe(true);
+    expect(config.scheduler.insecureHttp).toBe(true);
+  });
+
+  test("非法开关值一律 config_invalid/2 且不落入默认值", async () => {
+    const cases: Array<[string, string]> = [
+      ["字符串 yes", `allow_insecure_http = "yes"`],
+      ["字符串 true", `allow_insecure_http = "true"`],
+      ["数字 1", `allow_insecure_http = 1`],
+      ["数组", `allow_insecure_http = [true]`],
+    ];
+    for (const [name, line] of cases) {
+      const { runDir, homeDir } = await fixture(`[scheduler]\nurl = "http://127.0.0.1:3100"\n${line}\n`);
+      const error = await loadConfig({ runDir, env: {}, homeDir }).catch((caught: unknown) => caught);
+      expect({ name, instance: error instanceof ConfigError }).toEqual({ name, instance: true });
+      expect({ name, code: (error as ConfigError).code }).toEqual({ name, code: "config_invalid" });
+      expect({ name, exitCode: (error as ConfigError).exitCode }).toEqual({ name, exitCode: 2 });
+      expect({ name, message: (error as ConfigError).message }).toEqual({
+        name,
+        message: "[scheduler].allow_insecure_http 必须是布尔值",
+      });
+    }
+  });
+
+  test("AF_SCHEDULER_URL 覆盖同样受开关约束", async () => {
+    const { runDir, homeDir } = await fixture(`[scheduler]\nurl = "http://127.0.0.1:3100"\n`);
+    const rejected = await loadConfig({
+      runDir,
+      env: { AF_SCHEDULER_URL: "http://10.20.43.132:3101" },
+      homeDir,
+    }).catch((caught: unknown) => caught);
+    expect(rejected).toBeInstanceOf(ConfigError);
+    expect((rejected as ConfigError).code).toBe("scheduler_insecure_url");
+    expect((rejected as ConfigError).exitCode).toBe(2);
+
+    await writeFile(
+      join(runDir, ".config"),
+      `[scheduler]\nurl = "http://127.0.0.1:3100"\nallow_insecure_http = true\n`,
+    );
+    const missing = await loadConfig({
+      runDir,
+      env: { AF_SCHEDULER_URL: "http://10.20.43.132:3101" },
+      homeDir,
+    }).catch((caught: unknown) => caught);
+    expect((missing as ConfigError).code).toBe("scheduler_token_missing");
+
+    const allowed = await loadConfig({
+      runDir,
+      env: { AF_SCHEDULER_URL: "http://10.20.43.132:3101", AF_SCHEDULER_TOKEN: "env-token" },
+      homeDir,
+    });
+    expect(allowed.scheduler.url).toBe("http://10.20.43.132:3101");
+    expect(allowed.scheduler.token).toBe("env-token");
+    expect(allowed.scheduler.tokenSource).toBe("env");
+    expect(allowed.scheduler.insecureHttp).toBe(true);
+  });
+
+  test("loopback/HTTPS 既有行为不变，开关 true 也不产生 insecureHttp", async () => {
+    const cases: Array<[string, string, boolean, boolean]> = [
+      ["loopback http 默认", `url = "http://127.0.0.1:3100"`, false, false],
+      ["loopback http 开关 true", `url = "http://localhost:3100"\nallow_insecure_http = true`, true, false],
+      ["https 开关 false + token", `url = "https://sched.example.com"\ntoken = "t"`, false, false],
+      ["https 开关 true + token", `url = "https://sched.example.com"\ntoken = "t"\nallow_insecure_http = true`, true, false],
+    ];
+    for (const [name, lines, allow, insecure] of cases) {
+      const { runDir, homeDir } = await fixture(`[scheduler]\n${lines}\n`);
+      const config = await loadConfig({ runDir, env: {}, homeDir });
+      expect({ name, allow: config.scheduler.allowInsecureHttp }).toEqual({ name, allow });
+      expect({ name, insecure: config.scheduler.insecureHttp }).toEqual({ name, insecure });
+    }
+    const { runDir, homeDir } = await fixture(`[scheduler]\nallow_insecure_http = true\n`);
+    const noUrl = await loadConfig({ runDir, env: {}, homeDir });
+    expect(noUrl.scheduler.url).toBeNull();
+    expect(noUrl.scheduler.allowInsecureHttp).toBe(true);
+    expect(noUrl.scheduler.insecureHttp).toBe(false);
+  });
+
+  test("观测面与开关组合：非 loopback bind 使用 scheduler token 回退", async () => {
+    const { runDir, homeDir } = await fixture(`
+[scheduler]
+url = "http://10.20.43.132:3101"
+token = "shared-token"
+allow_insecure_http = true
+[observability.http]
+enabled = true
+workspace_files_enabled = true
+bind = "0.0.0.0"
+port = 17894
+advertise_url = "http://10.20.230.48:17894/api/v1/observability"
+`);
+    const config = await loadConfig({ runDir, env: {}, homeDir });
+    expect(config.scheduler.insecureHttp).toBe(true);
+    expect(config.observability.bind).toBe("0.0.0.0");
+    expect(config.observability.token).toBe("shared-token");
+    expect(config.observability.workspaceFilesEnabled).toBe(true);
+    expect(config.observability.advertiseUrl).toBe("http://10.20.230.48:17894/api/v1/observability");
+  });
+});

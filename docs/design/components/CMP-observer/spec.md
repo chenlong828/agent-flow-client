@@ -3,7 +3,7 @@ layer: design
 module: execution-plane
 component: CMP-observer
 status: active
-updated: 2026-12-27
+updated: 2026-12-29
 ---
 
 # CMP-observer 组件规格
@@ -126,3 +126,10 @@ updated: 2026-12-27
 - O-13 `cursor` 为不透明 base64url 偏移游标（`sa-list:<offset>`）；O-14 `cursor` 为十进制 `seq`；两者非法均 400 `validation_error`（`details.field="cursor"`）。
 - `ObserverDeps.sessionActive` 缺省视为 false：未注入活跃事实时 open turn 只会判 `interrupted`，不会伪造活跃。
 - 内部实现拆分为 `subagent-utils.ts`/`subagent-events.ts`/`subagent-validation.ts` 三个小单元，仅为本组件服务质量预算；对外契约仍只有 `O-13`/`O-14`。
+
+## 附：跨节点内网观测面配置（2026-12-29）
+
+- 协议、路由、能力与鉴权语义不变（`O-01`–`O-14`/`W-01`–`W-04`）；跨节点内网部署只使用既有配置：`[observability.http] enabled=true`、`workspace_files_enabled=true`、`bind` 非 loopback（如 `0.0.0.0` 或节点 LAN 地址）、空闲 `port`、`advertise_url` 填编排侧可达的节点地址、token 复用 `[scheduler].token`（或显式一致值）。
+- 非 loopback `bind` 无 token 仍在配置层以 `observability_insecure` 退出 2；观测面所有端点（含 `O-01` `/health`）都需 `Authorization: Bearer <token>`，无 token/错 token/跨节点 token 均返回 `401 unauthorized`；编排侧回调使用该 Harness 的 `client_token`。
+- 地址由 poll 的 `X-Observability-Url` 提供给编排侧登记（允许非 loopback `http(s)`），仅当观测面 HTTP 启动成功时才声明 `X-Observability-Url` 与 `file-preview-images`/`subagent-observability`；`workspace-files` 还需 `workspace_files_enabled=true`。
+- 跨节点部署拓扑、端口、样例占位与排查见根 [`cross-node-intranet.md`](../../../../../docs/design/deployments/cross-node-intranet.md)；验证见根 [`WS-TC-0121`](../../../../../docs/test_matrix/WS-TC-0121-cross-node-client-intranet-access.md)。

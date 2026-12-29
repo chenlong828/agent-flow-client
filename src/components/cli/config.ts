@@ -55,6 +55,10 @@ export type AppConfig = Readonly<{
     clientAddress: string | null;
     /** 允许「非 loopback + 无 token」的调度器地址；开发期自注册用，默认 false。 */
     allowUnauthenticated: boolean;
+    /** 显式允许非 loopback 的 `http://` 调度器地址（受控内网）；仅配置文件，默认 false；不豁免 token。 */
+    allowInsecureHttp: boolean;
+    /** 派生：当前调度器 URL 为非 loopback `http://`（仅在此时明文 HTTP 告警生效）。 */
+    insecureHttp: boolean;
     protocolVersion: string;
   }>;
 }>;

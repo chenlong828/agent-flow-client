@@ -3,7 +3,7 @@ layer: design
 module: execution-plane
 component: CMP-cli
 status: active
-updated: 2026-12-27
+updated: 2026-12-29
 ---
 
 # CMP-cli 组件规格
@@ -89,6 +89,7 @@ type AppConfig = Readonly<{
 | `[scheduler]` | `token` | string | 无 | `AF_SCHEDULER_TOKEN` > 配置 |
 | `[scheduler]` | `client_id` | string，1–64 个不含空白/控制字符的稳定值 | 本机 `hostname()` | `AF_CLIENT_ID` > 配置 > `hostname()` |
 | `[scheduler]` | `allow_unauthenticated` | boolean，默认 `false` | `false` | 仅配置 |
+| `[scheduler]` | `allow_insecure_http` | boolean，默认 `false`（受控内网显式开启非 loopback HTTP；不豁免 token） | `false` | 仅配置 |
 
 开发期自报身份（`[scheduler].client_id`，2026-11-12）：
 
@@ -152,7 +153,7 @@ type AppConfig = Readonly<{
   - 工作区（传 `--workspace` 时）：容器布局（`layout=superproject|container`）、`findProjectRoot(容器根) === 容器根`、可写、未初始化子模块告警（warn，不阻断）；
   - 残留：journal 未收口 attempt、实例锁、孤儿进程、残留 session；
   - 调度器连通性（S1；S0 标 `none`）；
-  - 调度器身份（开发期）：`scheduler.client_id` 报生效值与来源（env/config/hostname）、非法值 fail；`scheduler.identity` 在无 token 时 warn「以 `X-Client-Id` 自报身份（开发期），服务端 `EXECUTOR_AUTH=on` 时会返回 401」。
+  - 调度器身份（开发期）：`scheduler.client_id` 报生效值与来源（env/config/hostname）、非法值 fail；`scheduler.identity` 在无 token 时 warn「以 `X-Client-Id` 自报身份（开发期），服务端 `EXECUTOR_AUTH=on` 时会返回 401」；`scheduler.insecure_http` 对非 loopback 明文 HTTP 报 warn（详见下方「受控内网 HTTP（2026-12-29）」）。
 - 输出：人类可读表格或 `--json`；生效配置脱敏。
 - 退出码按阻塞项：配置 2、版本/鉴权 3、DSH/运行时 4、工作区/资产 5；全部通过 0（可有非阻塞警告）。
 - `doctor` 不启动执行、不注册调度器、不改配置。
@@ -300,3 +301,24 @@ config → observability → store → workspace → assets → runtime → gate
 - 不新增配置键；观测 HTTP 启动成功时 `pollExtraCapabilities` 追加能力 token `subagent-observability`（顺序：`workspace-files`（开关开启时）、`file-preview-images`、`subagent-observability`）；HTTP 未启动不声明；`O-01` health 字段不变。
 - `observer-setup` 接收可选 `dshHome`/`sessionActive` 并透传到 `ObserverDeps`；`serve-compose` 注入 `config.acp.dshHome` 与 `AcpRuntime.hasActiveSession` 延迟引用；`setupObserver` 单测覆盖注入后 O-13 可达与活跃状态随 `sessionActive` 变化。
 - 能力头精确断言同步更新：`tests/components/cli/poll-capabilities.test.ts`、`tests/scenarios/v3-serve.test.ts`；新增 `tests/components/observer/subagents.test.ts`（`TC-SUB-003`）覆盖能力声明与降级。
+
+## 受控内网 HTTP（2026-12-29）
+
+用于跨节点内网部署（`REQ-0107`）：默认安全口径不变，非 loopback `http://` 仅在显式开启开关后允许，且**不豁免 token**。部署拓扑、端口与操作步骤见根 [`cross-node-intranet.md`](../../../../../docs/design/deployments/cross-node-intranet.md)；契约传输口径说明见 [`executor-http-v3`](../../contracts/executor-http-v3.md) §3。
+
+- **配置键**：`[scheduler].allow_insecure_http`，boolean，缺省 `false`，**仅配置文件**读取（不新增 `AF_*` 环境变量覆盖）；`AF_SCHEDULER_URL` 覆盖的 URL 同样按此规则校验。
+- **生效字段**：`AppConfig["scheduler"]` 新增 `allowInsecureHttp: boolean`（配置原值快照）与 `insecureHttp: boolean`（派生：仅当 `url !== null`、协议 `http:` 且 host 非 loopback 时为 `true`；loopback 集合沿用 `127.0.0.1`/`::1`/`[::1]`/`localhost`）。两者均冻结在配置快照中。
+- **错误码与消息**：
+  - 非布尔值（字符串 `"true"`/`"yes"`、数字、数组等）：`config_invalid`，退出 2，消息 `[scheduler].allow_insecure_http 必须是布尔值`。
+  - 非 loopback `http://` 且开关未开启（缺省/`false`）：保持 `scheduler_insecure_url`，退出 2，消息 `scheduler.url 必须 HTTPS（http 仅允许 loopback）；受控内网可显式设 [scheduler].allow_insecure_http = true`。
+  - `https://` 始终允许；`http://` loopback 始终允许；非 loopback `http://` 仅当 `allowInsecureHttp === true` 允许。
+- **与 token / `allow_unauthenticated` 关系**：不豁免 token 校验。`token === null && !loopback && !allowUnauthenticated` 仍报 `scheduler_token_missing` 退出 2（消息不变，与开关取值无关）；`allow_unauthenticated=true`（既有开发期旁路）仍可显式放行，与 `allow_insecure_http` **不强制互斥**；跨节点部署必须配置 token 并使用严格 Bearer。
+- **`serve` 启动告警**：`insecureHttp === true` 时，启动阶段输出一条 `warn` 日志，事件 `scheduler.insecure_http`，消息 `调度器使用非 loopback 明文 HTTP：<url>（Bearer/token 明文传输，仅限受控内网）`；不含 token；受既有 `[logging].level` 过滤；loopback/HTTPS/未配置 URL 不输出。
+- **`doctor` 检查**：新增 `id: "scheduler.insecure_http"`、`title: "调度器明文 HTTP"`：
+  - `insecureHttp=true`：`status: warn`，detail 含 `<url>（非 loopback 明文 HTTP；Bearer/token 明文传输，仅限受控内网）`，remediation 提示确认受控内网且已配置 token、不可信网络改用 HTTPS；
+  - `allowInsecureHttp=true` 但当前 URL 不适用：`status: pass`，detail `allow_insecure_http=true（当前 URL 不适用，仅非 loopback http:// 生效）`；
+  - 未开启：`status: pass`，detail `未开启（非 loopback http:// 将被拒绝）`；
+  - `warn` 不计入退出码（仅 `fail` 计入），`doctor` 仍退出 0，不把告警变阻塞项；输出不含 token。既有 `config.scheduler`/`scheduler.client_id`/`scheduler.token`/`scheduler.identity` 保留；缺 token 时后两者 remediation 补充「`allow_insecure_http` 不豁免 token；严格 Bearer 需服务端 `EXECUTOR_AUTH=on` 并登记 token」。
+- **观测面一致性**：不改 `observability-config.ts` 既有语义——非 loopback `bind` 无 token 仍 `observability_insecure` 退出 2；`[observability.http].token` 空回退 `[scheduler].token`；`advertise_url` 默认 loopback、只校验 http(s)；`workspace_files_enabled=true` 需要 `enabled=true`。跨节点时观测面 `bind` 非 loopback 且复用 `[scheduler].token`，编排回调带该 Harness token。
+- **兼容性**：loopback `http://`、任意 `https://`、`allow_unauthenticated` 默认/显式行为、`scheduler_token_missing`/`scheduler_insecure_url` 错误码、`observability_insecure` 与既有测试语义保持不变；不新增依赖/命令/网络调用；`run` 不连调度器，无需启动告警但配置校验相同。
+- **验证映射**：新增 `TC-CLT-HTTP-1`–`10`（见 [`test-matrix.md`](../../test-matrix.md) §9）；`tests/components/cli/config.test.ts` 覆盖默认拒绝、显式开启+token 与字段/归一化、开启无 token 仍拒绝与 `allow_unauthenticated` 放行、非法值、`AF_SCHEDULER_URL`、loopback/HTTPS/未配置 url 回归、观测面组合；`tests/components/cli/commands.test.ts` 覆盖 `serve` 告警与 `doctor` warn/pass/退出码。

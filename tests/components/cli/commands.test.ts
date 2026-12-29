@@ -4,6 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { VERSION } from "../../../src/version.ts";
 import { main } from "../../../src/components/cli/main.ts";
+import { loadConfig } from "../../../src/components/cli/config.ts";
+import { logInsecureHttpWarning } from "../../../src/components/cli/serve.ts";
+import type { Logger } from "../../../src/components/observability/logger.ts";
 
 type Result = { code: number; out: string; err: string };
 
@@ -191,5 +194,79 @@ describe("cli 命令面", () => {
     const result = await run(["doctor"], { runDir, env: { DSH_BIN: bin } });
     expect(result.code).toBe(3);
     expect(result.out).toContain("[FAIL] auth.credentials");
+  });
+});
+
+describe("受控内网 HTTP 的 doctor 与 serve 告警", () => {
+  test("serve 启动告警：非 loopback 明文 HTTP 输出一条 warn 且不含 token；loopback 不告警", async () => {
+    const runDir = await mkdtemp(join(tmpdir(), "afc-warn-"));
+    const homeDir = join(runDir, "home");
+    await mkdir(homeDir, { recursive: true });
+    await writeFile(
+      join(runDir, ".config"),
+      `[scheduler]\nurl = "http://10.20.43.132:3101"\ntoken = "node-token"\nallow_insecure_http = true\n`,
+    );
+    const config = await loadConfig({ runDir, env: {}, homeDir, hostname: "gpu-dev-01" });
+    const records: Array<{ level: string; event: string; msg?: string }> = [];
+    const logger: Logger = { log: (record) => records.push(record), child: () => logger };
+    logInsecureHttpWarning(logger, config);
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({ level: "warn", event: "scheduler.insecure_http" });
+    expect(records[0]?.msg).toContain("http://10.20.43.132:3101");
+    expect(records[0]?.msg).toContain("受控内网");
+    expect(records[0]?.msg).not.toContain("node-token");
+
+    await writeFile(join(runDir, ".config"), `[scheduler]\nurl = "http://127.0.0.1:3101"\n`);
+    const loopback = await loadConfig({ runDir, env: {}, homeDir, hostname: "gpu-dev-01" });
+    logInsecureHttpWarning(logger, loopback);
+    expect(records).toHaveLength(1);
+  });
+
+  test("doctor 非 loopback 明文 HTTP 输出 warn 且退出码不变", async () => {
+    const runDir = await mkdtemp(join(tmpdir(), "afc-doc-insecure-"));
+    const bin = join(runDir, "fake-dsh");
+    await writeFile(bin, "#!/bin/sh\necho 0.2.2-alpha.2\n", { mode: 0o755 });
+    await writeFile(
+      join(runDir, ".config"),
+      `[scheduler]\nurl = "http://10.20.43.132:3101"\ntoken = "node-token"\nallow_insecure_http = true\n`,
+    );
+    const env = { DSH_BIN: bin, HUNDSUN_PUBLIC_API_KEY: "test-key" };
+    const result = await run(["doctor"], { runDir, env });
+    expect(result.code).toBe(0);
+    expect(result.out).toContain("[WARN] scheduler.insecure_http");
+    expect(result.out).toContain("http://10.20.43.132:3101");
+    expect(result.out).toContain("受控内网");
+    expect(result.out).not.toContain("node-token");
+    expect(result.out).toContain("[PASS] scheduler.token");
+    expect(result.out).toContain("[PASS] scheduler.identity");
+
+    const json = await run(["doctor", "--json"], { runDir, env });
+    expect(json.code).toBe(0);
+    const lines = json.out.split("\n");
+    const report = JSON.parse(lines.slice(lines.findIndex((line) => line.startsWith("{"))).join("\n"));
+    const check = report.checks.find((item: { id: string }) => item.id === "scheduler.insecure_http");
+    expect(check).toMatchObject({ status: "warn", title: "调度器明文 HTTP" });
+    expect(check.detail).toContain("Bearer/token 明文传输");
+    expect(report.exitCode).toBe(0);
+  });
+
+  test("doctor scheduler.insecure_http：未开启或开关开启但沿用 HTTPS 均为 pass", async () => {
+    const runDir = await mkdtemp(join(tmpdir(), "afc-doc-insecure-"));
+    const bin = join(runDir, "fake-dsh");
+    await writeFile(bin, "#!/bin/sh\necho 0.2.2-alpha.2\n", { mode: 0o755 });
+    const env = { DSH_BIN: bin, HUNDSUN_PUBLIC_API_KEY: "test-key" };
+    const plain = await run(["doctor"], { runDir, env });
+    expect(plain.code).toBe(0);
+    expect(plain.out).toContain("[PASS] scheduler.insecure_http");
+    expect(plain.out).toContain("未开启");
+
+    await writeFile(
+      join(runDir, ".config"),
+      `[scheduler]\nurl = "https://sched.example.com"\ntoken = "t"\nallow_insecure_http = true\n`,
+    );
+    const notApplicable = await run(["doctor"], { runDir, env });
+    expect(notApplicable.code).toBe(0);
+    expect(notApplicable.out).toContain("[PASS] scheduler.insecure_http");
+    expect(notApplicable.out).toContain("当前 URL 不适用");
   });
 });

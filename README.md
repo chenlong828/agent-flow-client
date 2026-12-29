@@ -61,6 +61,7 @@ export AF_SCHEDULER_TOKEN=<可选：调度器 Bearer token>
 [scheduler]
 url = "https://scheduler.example.com"
 client_id = "local-01"          # 跨重启稳定；也可用 AF_CLIENT_ID 覆盖
+# allow_insecure_http = true    # 仅在受控内网使用非 loopback http:// 时显式开启；默认 false，不豁免 token
 
 [acp]
 permission = "deny"             # ACP 权限请求默认拒绝，按需设为 allow
@@ -79,11 +80,11 @@ bun run src/cli.ts doctor --workspace /path/to/workspace
 bun run src/cli.ts serve
 ```
 
-工作区仓储、`.git` 与 task-space 由准备阶段提供，client 不 clone、不检出、不执行 git 命令。调度器地址与身份校验：生产环境使用 HTTPS + Bearer token；开发期调度器关闭鉴权时，可使用稳定的 `client_id` 自报身份。不要把真实地址、token 或密钥提交到本仓库。
+工作区仓储、`.git` 与 task-space 由准备阶段提供，client 不 clone、不检出、不执行 git 命令。调度器地址与身份校验：生产环境使用 HTTPS + Bearer token；受控内网多机部署如需使用非 loopback `http://`，必须在配置中显式设 `[scheduler].allow_insecure_http = true`（默认 `false`，否则非 loopback HTTP 仍按 `scheduler_insecure_url` 退出 2；开启后仍需 token，`serve` 启动与 `doctor` 会输出受控内网明文告警）；开发期调度器关闭鉴权时，可使用稳定的 `client_id` 自报身份。不要把真实地址、token 或密钥提交到本仓库。跨节点内网拓扑、凭据登记/轮换与实机接入步骤见工作区部署文档 [`cross-node-intranet.md`](../docs/design/deployments/cross-node-intranet.md)。
 
 ## 观测与文件访问
 
-`serve` 在 `[observability.http]` 下启动本地 HTTP 服务，默认监听 `127.0.0.1:17890`，路径前缀为 `/api/v1/observability`。观测面全部为只读查询或 SSE；服务绑定到非 loopback 地址时必须配置 token（`[observability.http].token` 或 `[scheduler].token`），否则启动时直接拒绝。原始会话内容（raw）可通过 `raw_enabled` 关闭，数据默认保留 7 天、总量上限 1 GiB。
+`serve` 在 `[observability.http]` 下启动本地 HTTP 服务，默认监听 `127.0.0.1:17890`，路径前缀为 `/api/v1/observability`。观测面全部为只读查询或 SSE；服务绑定到非 loopback 地址时必须配置 token（`[observability.http].token` 或 `[scheduler].token`），否则启动时直接拒绝；跨节点部署时所有观测面端点（含 `/health`）均需 Bearer，`advertise_url` 填编排侧可达的节点地址，编排侧使用该节点 Harness 的 `client_token` 回调。原始会话内容（raw）可通过 `raw_enabled` 关闭，数据默认保留 7 天、总量上限 1 GiB。
 
 工作区文件面默认关闭，需显式开启：
 

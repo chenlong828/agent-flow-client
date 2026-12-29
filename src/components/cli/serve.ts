@@ -5,6 +5,17 @@ import { composeForServe, type ServeDeps } from "./serve-compose.ts";
 import { createContext, stop, type ServeContext } from "./serve-context.ts";
 import { pollLoop } from "./serve-loops.ts";
 import { SIGNAL_SUPPORTED_KINDS } from "../signal/contract.ts";
+import type { Logger } from "../observability/logger.ts";
+
+/** 非 loopback 明文 HTTP 调度器启动告警；内容不含 token（受控内网显式开启）。 */
+export function logInsecureHttpWarning(logger: Logger, config: AppConfig): void {
+  if (!config.scheduler.insecureHttp || config.scheduler.url === null) return;
+  logger.log({
+    level: "warn",
+    event: "scheduler.insecure_http",
+    msg: `调度器使用非 loopback 明文 HTTP：${config.scheduler.url}（Bearer/token 明文传输，仅限受控内网）`,
+  });
+}
 
 /** `serve` 主循环（v2）：一条 poll 长轮询兼领取与判活。 */
 export class ServeRunner {
@@ -45,6 +56,7 @@ export class ServeRunner {
     }
     const removed = await signals.cleanup(config.signal.retentionDays).catch(() => 0);
     if (removed > 0) logger.log({ level: "info", event: "signal.cleanup", msg: `removed=${removed}` });
+    logInsecureHttpWarning(logger, config);
     logger.log({
       level: "info",
       event: "serve.started",
