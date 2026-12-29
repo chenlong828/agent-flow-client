@@ -15,6 +15,7 @@ import { startInstance } from "./runtime-instance.ts";
 import type { RuntimeOptions } from "./runtime-options.ts";
 
 export type { RuntimeOptions } from "./runtime-options.ts";
+export { DshSessionUsageReader } from "./dsh-usage.ts";
 
 const PROMPT_TIMEOUT_SLACK_MS = 5_000;
 const CLOSE_TIMEOUT_MS = 10_000;

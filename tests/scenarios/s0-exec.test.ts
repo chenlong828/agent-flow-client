@@ -87,6 +87,20 @@ describe("SCN-0001 S0 端到端（ACP 桩）", () => {
     expect((await readdir(join(runDir, "state", "orphans"))).length).toBe(0);
   });
 
+  test("SCN-0001 真实形态 DSH 日志：结果与 journal 携带本次 attempt usage", async () => {
+    const { runDir, requestPath, env } = await setup({ prompt: "HELLO" });
+    const logPath = join(runDir, "dsh-home", "sessions", "test-project", "s-1", "session.v4.jsonl");
+    const result = await run(requestPath, runDir, { ...env, FAKE_ACP_SESSION_LOG: logPath });
+    expect(result.code).toBe(0);
+    const payload = JSON.parse(result.out);
+    expect(payload.status).toBe("succeeded");
+    expect(payload.message).toContain("OK-HELLO");
+    expect(payload.usage).toEqual({ inputTokens: 1296, outputTokens: 279, cacheReadTokens: 6016, totalTokens: 7591 });
+    const journal = await readFile(join(runDir, "state", "journal.jsonl"), "utf8");
+    const settled = journal.trim().split("\n").map((line) => JSON.parse(line)).find((record) => record.state === "settled");
+    expect(settled.result.usage).toEqual({ inputTokens: 1296, outputTokens: 279, cacheReadTokens: 6016, totalTokens: 7591 });
+  });
+
   test("TC-EXEC-003 prompt 超时：退出 1、结果 timeout", async () => {
     const { runDir, requestPath, env } = await setup({ prompt: "SLOW", timeoutMs: 150 });
     const result = await run(requestPath, runDir, env);

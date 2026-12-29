@@ -4,22 +4,9 @@ const INTERNAL_KEY_NAMES = new Set(["sessionId", "attemptId", "childId", "rootSe
 
 export type TruncatedText = { text: string; truncated: boolean; originalBytes: number };
 
-export function asRecord(value: unknown): Record<string, unknown> | null {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-  return value as Record<string, unknown>;
-}
+import { asFiniteNumber, asRecord, asString } from "../shared/json-record.ts";
 
-export function asString(value: unknown): string | null {
-  return typeof value === "string" ? value : null;
-}
-
-export function asNonEmptyString(value: unknown): string | null {
-  return typeof value === "string" && value.length > 0 ? value : null;
-}
-
-export function asFiniteNumber(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
+export { asFiniteNumber, asNonEmptyString, asRecord, asString } from "../shared/json-record.ts";
 
 export function isoOrNull(ms: number | null | undefined): string | null {
   if (typeof ms !== "number" || !Number.isFinite(ms)) return null;

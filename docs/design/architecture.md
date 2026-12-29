@@ -2,7 +2,7 @@
 layer: design
 module: global
 status: current
-updated: 2026-12-27
+updated: 2026-12-29
 ---
 
 # 执行面客户端架构
@@ -45,7 +45,7 @@ updated: 2026-12-27
 | 契约面 | 操作 | 目的 |
 |---|---|---|
 | `P-01` 取任务 | `POST /api/v1/executor/poll` | 长轮询领取任务；上报 `running[]`、`finished[]`、`archivedRuns[]`；接收 `stop`、`cancelInstances`、`archiveRequests`。 |
-| `P-02` 交结果 | `POST /api/v1/executor/tasks/{taskId}/result` | 提交 `TaskResult`；同一 `taskId` 首份结果为准。 |
+| `P-02` 交结果 | `POST /api/v1/executor/tasks/{taskId}/result` | 提交 `TaskResult`；同一 `taskId` 首份结果为准；`usage` 加法可选字段（`cacheReadTokens`/`cacheWriteTokens`/`totalTokens`，原 `inputTokens`/`outputTokens` 语义不变，见 `executor-http-v3` §11.12 与 `dashboard-stats-v1` §2）。 |
 | `P-03` 技能包 | `GET /api/v1/executor/skill-packages/{packageId}` | 获取技能 zip；支持 `If-None-Match`，304 命中缓存。 |
 | `P-04` 会话日志 | `POST /api/v1/executor/tasks/{taskId}/session-log?attempt=n` | 上传该次尝试的 gzip JSONL 会话事件流；允许 0 行；必须先于结果。 |
 | `P-05` 运行归档 | `POST /api/v1/executor/runs/{runId}/archive` | 上传 task-space 的 tar.gz；后台执行，不阻塞 poll。 |
@@ -129,6 +129,7 @@ client 采集到的合法信号只伴随 `status=succeeded` 的 `TaskResult.sign
 | `SchedulerPort` | `CMP-gateway` | `poll`、结果、技能包、会话日志、归档 |
 | `RunInputPort` | `CMP-gateway` | 初始资料列表与下载 |
 | `RuntimePort` | `CMP-runtime` | 实例、session、prompt、取消、关闭 |
+| `TokenUsagePort` | `CMP-runtime`（`DshSessionUsageReader`） | prompt 前 `snapshot` / prompt 后 `collect` 主会话本次 attempt token 用量；只读 DSH 日志/投影缓存，异常降级 `null`；`dashboard-stats-v1` §2.2 |
 | `WorkspacePort` | `CMP-workspace` | 容器校验、task-space、路径、打包、输入写入 |
 | `AssetPort` | `CMP-assets` | 技能集安装与 digest |
 | `JournalPort` | `CMP-store` | 任务状态、结果、孤儿记录 |
@@ -139,7 +140,8 @@ client 采集到的合法信号只伴随 `status=succeeded` 的 `TaskResult.sign
 
 依赖方向是 `L2 → L1 → 端口 ← L0`，L0 之间不横向调用。组件之间不共享可变状态、不互相读存储；跨组件数据只走端口。额外禁止边：
 
-- `CMP-result` 不依赖任何端口或适配器；
+- `CMP-result` 不依赖任何端口或适配器（只共用无端口纯函数 `shared/usage.ts`）；
+- 共享只读解析/校验模块：`shared/dsh-session-log.ts`（DSH v4 会话日志只读解析，原 `observer/subagent-reader.ts` 迁移并保留 re-export 兼容入口）、`shared/json-record.ts`（解析收窄工具，observer 原导出保留）、`shared/usage.ts`（`TASK_USAGE_FIELDS`/`asTokenCount`/`sanitizeUsage`，runtime 归一与 result 组装共用）；位于 `shared/` 不依赖端口/页面，运行期采集与观测面子代理读取共享同一只读解析器，避免 L0 横向依赖与重复实现；
 - `CMP-runtime` 不依赖 workspace/assets/gateway；`CMP-gateway` 不依赖 runtime/workspace/assets；`CMP-assets` 不依赖 gateway；
 - L0 的 `*Admin` 管理面只允许 CLI 调用；
 - 组合根 `CMP-cli` 是唯一可以同时依赖 L0 具体实现的地方。
@@ -158,8 +160,8 @@ client 采集到的合法信号只伴随 `status=succeeded` 的 `TaskResult.sign
 3. **准备实例**：`CMP-workspace` 校验预置容器；`CMP-runtime` 确保实例 DSH 进程可用。
 4. **建立 session**：`resumeSessionId` 缺省时调用 `session/new`（普通尝试与回退重入重置上下文均如此），cwd 固定为容器根；存在时用 `session/resume` 复用指定 session。
 5. **刷技能**：`CMP-assets` 拉取并校验技能包，按技能名归位后原子替换容器根 `.dsh/skills`；同 digest 短路，失败回滚且不 prompt。
-6. **执行**：下发 prompt，消费 ACP 事件；强制执行 `timeoutMs` 与可选的 idle 看门狗；事件按尝试持久化。
-7. **结算**：`CMP-result` 组装 `TaskResult`；结果先写入 journal 为 `settled`，再确保会话日志已上传，然后调用 `reportResult`。`accepted=true` 后记 `reported`；未确认前留在 `finished[]`，重启后继续补报。
+6. **执行**：prompt 前记录 token 采集基线（`TokenUsagePort.snapshot`，未注入时跳过）；下发 prompt，消费 ACP 事件；强制执行 `timeoutMs` 与可选的 idle 看门狗；事件按尝试持久化；prompt 结束后（成功/失败/取消/超时路径）调用 `TokenUsagePort.collect` 提取本次 attempt 主会话新增 token 用量（异常/无数据降级 `null`，不改变任务结果/状态/关闭时序；不含子代理、续跑不重复累计）。
+7. **结算**：`CMP-result` 组装 `TaskResult`（若采集到非空 usage 覆盖 `outcome.usage`，并统一 `sanitizeUsage` 过滤非法/未知字段）；结果先写入 journal 为 `settled`，再确保会话日志已上传，然后调用 `reportResult`。`accepted=true` 后记 `reported`；未确认前留在 `finished[]`，重启后继续补报。
 8. **归档**：`poll` 的 `archiveRequests` 转为后台任务：打包 task-space 为 tar.gz 并上传，不阻塞 poll；已归档的 run 写入 `archivedRuns[]`。
 9. **收尾**：关闭 session。实例进程可留给后续任务；`stop` 时停止领取、跑完手上任务后退出；`cancelInstances` 立即中止对应实例的在跑任务。
 
@@ -181,6 +183,7 @@ client 采集到的合法信号只伴随 `status=succeeded` 的 `TaskResult.sign
 12. `stop` 后停止领取，跑完手上任务后退出 0；第二次信号强杀。
 13. 任务超时只终止该任务：`session/cancel` → `session/close`；同实例无其它 session 时才回收进程组，避免连带杀死并发任务。
 14. 信号只随 `status=succeeded` 的结果回传；失败、超时和取消不带信号。
+15. token 用量采集只读本机 DSH 数据、不影响任务状态/结果/信号/关闭/推进；无数据/解析失败/旧日志降级 `usage=null`（或保留旧 ACP `outcome.usage`），不估算/不编造；只计主会话本次 attempt 新增，不含子代理内部消耗、续跑不重复累计；`TaskResult.usage` 旧 `inputTokens`/`outputTokens`/`null` 语义不变，新可选字段非法值被过滤且不导致错误。
 
 ## 7. 数据所有权
 
@@ -191,6 +194,7 @@ client 采集到的合法信号只伴随 `status=succeeded` 的 `TaskResult.sign
 | 技能缓存与落地 | `CMP-assets` | 原子替换；digest 幂等；缓存可失效。 |
 | DSH 进程 / session | `CMP-runtime` | 一实例一进程；session 关闭后归档原始事件。 |
 | `DSH_HOME` | CLI 创建并校验；`CMP-runtime` 写入 | 不指向 `~/.dsh`；独立于用户 DSH。 |
+| 主会话 token 用量（DSH 会话日志/投影缓存） | 本机 DSH 写入；`CMP-runtime#DshSessionUsageReader` 只读 | 采集基线/当次结果不落库、不缓存；只读主会话日志/投影缓存，失败降级 `null`；采集值随 `TaskResult.usage`（新可选字段）进入 journal/上报，由调度器持久化与聚合。 |
 | `<stateRoot>/journal.jsonl`、`orphans/` | `CMP-store` | 追加写；崩溃可从 journal 重建。 |
 | `<stateRoot>/session-logs/` | `CMP-store` | 按 `taskId + attempt` 保存待上传的原始行。 |
 | `<stateRoot>/runs/` | `CMP-store` | run → workspace/task-space 的注册表。 |

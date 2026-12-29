@@ -1,6 +1,7 @@
 import type { RuntimeFailure, SessionOutcome } from "../executor/ports.ts";
 import type { ErrorClass, ResultStatus, TaskError, TaskResult } from "../executor/types.ts";
 import { SIGNAL_LIMITS, type TaskSignal } from "../signal/contract.ts";
+import { sanitizeUsage } from "../shared/usage.ts";
 
 /** 结果体里除 message 与 signals 之外字段的 JSON 开销余量（A-04）。 */
 const RESULT_JSON_GUARD_BYTES = 1024;
@@ -87,7 +88,7 @@ export function assemble(outcome: SessionOutcome, ctx: ResultContext): TaskResul
     message: truncated.text,
     truncated: truncated.truncated,
     stopReason: status === "succeeded" ? mapStopReason(outcome.stopReason).value : null,
-    usage: outcome.usage ?? null,
+    usage: sanitizeUsage(outcome.usage),
     error,
     ...(signals === undefined ? {} : { signals }),
     ...(ctx.startedAt === undefined ? {} : { startedAt: ctx.startedAt }),

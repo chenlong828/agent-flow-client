@@ -3,6 +3,7 @@ import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AcpRuntime } from "../../../src/components/runtime/runtime.ts";
+import { RuntimeState } from "../../../src/components/runtime/runtime-state.ts";
 import type { InstanceHandle } from "../../../src/components/executor/ports.ts";
 
 const fakeAcp = join(import.meta.dir, "../../../tests/fixtures/fake-acp.mjs");
@@ -149,5 +150,42 @@ describe("resume 失败诊断", () => {
     expect(error.message).toContain(`cwd=${cwd}`);
     expect(error.message).toContain("mcpServers=1");
     await runtime.shutdownInstance(handle, "graceful");
+  });
+});
+
+describe("usage_update 归一", () => {
+  test("只有 used/size 时为 null；新可选字段按有限非负整数归一", () => {
+    const state = new RuntimeState();
+    state.addSession({ sessionId: "s-usage", instanceId: "i-1" });
+    state.applyNotification("session/update", {
+      sessionId: "s-usage",
+      update: { sessionUpdate: "usage_update", used: 512, size: 1000000 },
+    });
+    expect(state.session("s-usage").usage).toBeNull();
+
+    state.applyNotification("session/update", {
+      sessionId: "s-usage",
+      update: {
+        sessionUpdate: "usage_update",
+        inputTokens: 3,
+        outputTokens: 2,
+        cacheReadTokens: 8,
+        cacheWriteTokens: 1,
+        totalTokens: 14,
+      },
+    });
+    expect(state.session("s-usage").usage).toEqual({
+      inputTokens: 3,
+      outputTokens: 2,
+      cacheReadTokens: 8,
+      cacheWriteTokens: 1,
+      totalTokens: 14,
+    });
+
+    state.applyNotification("session/update", {
+      sessionId: "s-usage",
+      update: { sessionUpdate: "usage_update", inputTokens: -1, outputTokens: 1.5, used: 1, size: 2 },
+    });
+    expect(state.session("s-usage").usage).toBeNull();
   });
 });

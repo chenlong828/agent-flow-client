@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { AssetPort, ContainerPaths, InstalledSkills, InstanceHandle, JournalPort, LayoutReport, PromptOptions, RunInputPort, SessionLogPort, SessionOutcome, SessionRef, SkillPackageRef, WorkspaceInputsPort, WorkspacePort } from "../../../src/components/executor/ports.ts";
-import type { ExecutorRunInput, InstanceId, OrphanRecord, TaskRecord, TaskResult, TaskState } from "../../../src/components/executor/types.ts";
+import type { ExecutorRunInput, InstanceId, OrphanRecord, TaskRecord, TaskResult, TaskState, TaskUsage } from "../../../src/components/executor/types.ts";
 import { WorkspaceError } from "../../../src/components/workspace/errors.ts";
 
 export const container: ContainerPaths = {
@@ -43,7 +43,9 @@ export class FakeRuntime {
   shutdowns: string[] = [];
   ensureCalls = 0;
   finalText = "OK";
+  usage: TaskUsage | null = null;
   behavior: "ok" | "hang" | "fail" | "timeout" = "ok";
+  onPrompt?: (session: SessionRef, text: string) => Promise<void> | void;
   readonly #sessions = new Set<string>();
 
   async ensureInstance(instance: { instanceId: string }): Promise<InstanceHandle> {
@@ -68,15 +70,16 @@ export class FakeRuntime {
   async prompt(session: SessionRef, text: string, opts: PromptOptions): Promise<SessionOutcome> {
     this.prompts.push(text);
     opts.onRawEvent?.({ ts: "2026-11-12T00:00:00.000Z", sessionId: session.sessionId, method: "session/update", params: { sessionId: session.sessionId, update: { sessionUpdate: "agent_message_chunk" } } });
-    if (this.behavior === "ok") return { sessionId: session.sessionId, finalText: this.finalText, stopReason: "end_turn", usage: null };
+    if (this.onPrompt !== undefined) await this.onPrompt(session, text);
+    if (this.behavior === "ok") return { sessionId: session.sessionId, finalText: this.finalText, stopReason: "end_turn", usage: this.usage };
     if (this.behavior === "fail") {
-      return { sessionId: session.sessionId, finalText: "", stopReason: null, usage: null, error: { code: "prompt_failed", message: "x", class: "runtime" } };
+      return { sessionId: session.sessionId, finalText: "", stopReason: null, usage: this.usage, error: { code: "prompt_failed", message: "x", class: "runtime" } };
     }
     if (this.behavior === "timeout") {
-      return { sessionId: session.sessionId, finalText: "", stopReason: null, usage: null, error: { code: "timeout", message: "t", class: "timeout" } };
+      return { sessionId: session.sessionId, finalText: "", stopReason: null, usage: this.usage, error: { code: "timeout", message: "t", class: "timeout" } };
     }
     await new Promise<void>((resolve) => opts.signal.addEventListener("abort", () => resolve(), { once: true }));
-    return { sessionId: session.sessionId, finalText: "", stopReason: null, usage: null, error: { code: "cancelled", message: "c", class: "cancelled" } };
+    return { sessionId: session.sessionId, finalText: "", stopReason: null, usage: this.usage, error: { code: "cancelled", message: "c", class: "cancelled" } };
   }
   async cancel(session: SessionRef): Promise<void> {
     this.cancelled.push(session.sessionId);

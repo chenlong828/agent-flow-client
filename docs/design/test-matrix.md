@@ -2,7 +2,7 @@
 layer: design
 module: global
 status: current
-updated: 2026-12-27
+updated: 2026-12-29
 ---
 
 # 场景 UC → 测试矩阵（executor contract v3）
@@ -123,3 +123,20 @@ updated: 2026-12-27
 | 事件增量追加（`cursor` 新增、幂等、状态/输出/用量刷新、再次续跑切回活跃） | `CMP-observer` | `tests/components/observer/subagents-limits.test.ts` | `TC-SUB-008` | existing |
 | 运行期活跃查询注入 | `CMP-runtime` | `tests/components/runtime/runtime.test.ts` | — | existing |
 | 组合根注入 `dshHome`/`sessionActive` | `CMP-cli` | `tests/components/cli/observer-setup.test.ts` | — | existing |
+
+## 8. 主会话 token 用量采集与 `usage` 兼容专项（`dashboard-stats-v1` §2，2026-12-29）
+
+来源：根契约 [`dashboard-stats-v1`](../../../docs/design/contracts/dashboard-stats-v1.md) §2、根需求 `REQ-0104`；client 侧场景 `SCN-0001`（用例矩阵 UC-32…UC-38）。`TaskResult.usage` 加法可选字段 `cacheReadTokens`/`cacheWriteTokens`/`totalTokens`；旧 `inputTokens`/`outputTokens`/`null` 语义不变；新增测试为普通描述标题，未占/未新增 `TC-*` 编号。
+
+| 覆盖项 | 主责组件 | 测试文件 | 用例标题（摘要） | 状态 |
+|---|---|---|---|---|
+| 真实形态日志多 step/缓存字段/缺 total 求和 | `CMP-runtime`（共享解析 `shared/dsh-session-log.ts`、`shared/json-record.ts`、`shared/usage.ts`） | `tests/components/runtime/dsh-usage.test.ts`、`tests/components/runtime/dsh-usage-fixture.ts` | 真实形态多 step 日志；含 `cacheWriteTokens`/缺 `totalTokens` 分量求和 | existing（T2 实跑通过） |
+| 续跑差值/多 attempt | `CMP-runtime` | `tests/components/runtime/dsh-usage.test.ts` | 续跑同一 session 只计本次新增；多 attempt 每次只带本次新增 | existing（通过） |
+| 无用量/降级 `null`/异常安全 | `CMP-runtime` | `tests/components/runtime/dsh-usage.test.ts` | 无 usage/仅 `used+size`；缺失/损坏/不支持/权限失败；投影缓存兜底与全零/非法/损坏/负差值；短重试；非法 sessionId 路径穿越 | existing（通过） |
+| 子代理不计入 | `CMP-runtime` | `tests/components/runtime/dsh-usage.test.ts` | 父日志有 catalog、子日志有大额 usage 时主会话只计父自身 | existing（通过） |
+| ACP `usage_update` 归一兼容 | `CMP-runtime` | `tests/components/runtime/runtime.test.ts` | `used/size`→`null`；新可选字段归一/非法过滤 | existing（通过） |
+| 结果组装透传/旧字段/非法过滤/失败取消超时 | `CMP-result` | `tests/components/result/usage.test.ts` | 五字段透传；旧字段/`null` 合法；非法过滤与无有效字段 `null`；失败/取消/超时携带 usage 不改状态/错误 | existing（4 条通过） |
+| 执行内核集成（成功/失败/超时/取消、续跑、旧协议、无 DSH home、端口异常、未注入端口） | `CMP-executor` | `tests/components/executor/execute-usage.test.ts` | 9 条（成功 journal/结果；旧协议；无 DSH home；端口异常；失败/超时/取消带 usage；续跑新 attempt；未注入端口） | existing（9 条通过） |
+| journal/`P-02`/端到端不丢字段 | `CMP-store` / `CMP-gateway` / `CMP-cli` | `tests/components/store/journal.test.ts`、`tests/components/gateway/gateway.test.ts`、`tests/scenarios/s0-exec.test.ts`、`tests/fixtures/fake-acp.mjs` | journal 读回保留五字段；`P-02` 请求体携带新字段；真实形态 DSH 日志端到端结果与 journal 携带 usage | existing（各新增 1 条，通过） |
+
+执行证据（2026-12-29 T2，详见 `task-spaces/20261228-232035/T2-result.md`）：定向 7 文件 59 pass / 0 fail；全量 `bun test` 358 pass / 8 fail（8 项均为既有环境限制：7 项缺 `zip`、1 项主机 PATH 存在 `dsh`，与本次改动无关）；`bun run typecheck`、`bun run docs:check`、`bun run quality:gate` exit 0。真实样本只读核验 3 个 session 与投影缓存 totals 一致、带基线复采为 `null`。

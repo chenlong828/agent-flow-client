@@ -99,6 +99,16 @@ describe("result", () => {
     await stub.close();
   });
 
+  test("result 请求体原样携带 usage 加法字段", async () => {
+    const { stub, gateway } = setup();
+    await gateway.uploadSessionLog({ taskId: "task-1", attempt: 1, payload: new Uint8Array([31, 139]) });
+    const usage = { inputTokens: 11, outputTokens: 22, cacheReadTokens: 33, cacheWriteTokens: 44, totalTokens: 110 };
+    expect((await gateway.reportResult({ ...result, usage })).accepted).toBe(true);
+    const sent = stub.requests.find((request) => request.path === "/api/v1/executor/tasks/task-1/result");
+    expect(sent?.body.usage).toEqual(usage);
+    await stub.close();
+  });
+
   test("404 task_not_found 返回 accepted=false 并审计", async () => {
     const { stub, gateway, audits } = setup();
     stub.failNext("POST /api/v1/executor/tasks/task-1/result", { status: 404, code: "task_not_found", times: 1 });

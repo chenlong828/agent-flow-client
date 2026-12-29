@@ -3,7 +3,7 @@ layer: design
 module: execution-plane
 component: CMP-runtime
 status: active
-updated: 2026-12-27
+updated: 2026-12-29
 ---
 
 # CMP-runtime 组件规格
@@ -18,6 +18,7 @@ updated: 2026-12-27
 - **业务价值**：把 DSH 进程与 ACP 协议关在本机；一个失败节点能干净收口，不把 ACP 细节漏给领域层。
 - **负责 X**：
   - DSH 二进制定位/版本校验/进程启动；
+  - 主会话 token 用量只读采集（`DshSessionUsageReader`，见 §2.8；不发起额外端点、不改 DSH/ACP 协议）；
   - 实例 `DSH_HOME`、环境注入、profile 技能可见性补丁；
   - session 生命周期：`new → prompt → update → permission → cancel → close`；
   - ACP 事件累积为 `SessionOutcome`（最终消息、停止原因、用量、错误）；
@@ -128,6 +129,15 @@ opening ──▶ open ──▶ prompting ──▶ open
 - 孤儿进程（只报告 pid/pgid）；
 - profile 补丁是否存在且可解析。
 
+### 2.8 主会话 token 用量采集（`dashboard-stats-v1` §2.2）
+
+- 实现：`src/components/runtime/dsh-usage.ts#DshSessionUsageReader`（实现 `CMP-executor` 定义的 `TokenUsagePort`：`snapshot(input)` / `collect(input)`）；`runtime.ts` 重新导出该实现供组合根单条 import；`compose.ts`（`run`）与 `serve-compose.ts`（`serve`）注入 `tokenUsage: new DshSessionUsageReader()`；未注入时 `CMP-executor` 保持原行为。
+- 数据源（只读，不写 DSH home、不加锁、不读凭据）：主会话日志优先 `<dshHome>/sessions/<project>/<sessionId>/session.v4.jsonl.zstd`（兼容明文 `session.v4.jsonl`）；仅统计 `assistant/message` 事件 `data.usage` 的 `inputTokens`/`outputTokens`/`cacheReadTokens`/可选 `cacheWriteTokens`/`totalTokens`（缺失 `totalTokens` 时由事件已有分量求和）；投影缓存兜底 `<dshHome>/storages/session_projcache/sessions/<sessionId>.json` 的 `record.rows.tokenUsage.val.totals`（`uncachedInputTokens`→`inputTokens`、`outputTokens`、`cacheReadTokens`、`cacheWriteTokens`，续跑取 `after - before` 差值）。
+- 续跑/多 attempt/子代理：`snapshot` 在 prompt 前记录基线（日志事件条数/投影缓存 totals 是否存在与值），`collect` 在 prompt 后只对本次新增切片求和；新 session 允许整日志求和，续跑若无可信基线且无缓存差值→`null`（宁缺不重计）；只解析主会话 `sessionId` 日志，不跟随 `subagent/catalog`、不读取子代理 session，子代理用量不计入。
+- 降级与边界：短重试（默认 `flushWaitMs=150ms`、间隔 25ms，可注入）等待日志落盘；日志/缓存缺失、损坏、版本不支持、超限（压缩 16 MiB/解压 32 MiB）、权限失败、无 usage 事件、只有上下文 `used/size`、负差值、非法 `sessionId`（仅允许 `[A-Za-z0-9._-]{1,128}` 且非 `.`/`..`）均不抛异常并返回 `null`（或非空有效子集，不编造/估算）；`CMP-executor` 侧再包一层 try/catch；采集失败不改变任务状态、消息、错误、信号、session 关闭、journal 落盘与调度推进。
+- 共享解析器：DSH v4 会话日志只读解析迁移到 `src/components/shared/dsh-session-log.ts`（原 `observer/subagent-reader.ts` 改为 re-export 兼容入口，观测面行为/路径不变）；`shared/json-record.ts` 提供解析收窄工具（observer 共用并保留原导出）；`shared/usage.ts` 提供 `TASK_USAGE_FIELDS`/`asTokenCount`/`sanitizeUsage`（有限非负整数校验/过滤），供 runtime 归一、result 组装与 observer 共用。
+- 字段映射与校验：`inputTokens`=未命中缓存输入、`outputTokens`、`cacheReadTokens`、`cacheWriteTokens`（日志源缺省时省略，投影缓存可为 0）、`totalTokens`（各事件合计；缺失按分量补齐）；仅输出源中出现过或求和得到的有效非负整数字段，至少一个有效 token 字段才返回对象，否则 `null`。
+
 ## 3. 契约
 
 ### 3.1 实现 `RuntimePort`
@@ -185,6 +195,11 @@ interface RuntimeAdmin {
 - 语义：`RuntimeState.#sessions` 中存在该 `sessionId` 且对应 `instanceId` 的 `#connections` 仍存在 → true；否则 false。`closeSession`/`cancel`/实例移除后为 false；进程重启后内存表为空 → false。
 - 边界：只读、幂等、无副作用；不新增 `RuntimePort` 方法，不改变现有 session 生命周期、事件、取消或进程回收行为；不读磁盘/DSH home。
 
+### 3.6 `TokenUsagePort` 实现（非 `RuntimePort`）
+
+- `DshSessionUsageReader.snapshot({dshHome, sessionId, resumed})`：只读记录基线并返回 `SessionUsageBaseline | null`；`collect({dshHome, sessionId, resumed, baseline})`：只读返回本次 attempt `TaskUsage | null`；两者全程异常安全、不抛错。
+- 不新增/修改 `RuntimePort` 方法、端点、能力 token 或 DSH/ACP 协议；`hasActiveSession`（§3.5）与 `SessionOutcome.usage` 既有语义不变（ACP `usage_update` 仍归一为 `SessionOutcome.usage`，`used/size` 仍为 `null`；`CMP-result` 的 `sanitizeUsage` 接收可选新字段）。
+
 ## 4. 依赖与分层
 
 - 依赖：`RuntimePort` 类型（L1 契约）、`CMP-observability`（日志）、标准库 `child_process` / `fs` / `path`。
@@ -199,6 +214,7 @@ interface RuntimeAdmin {
 | `DSH_HOME`（实例） | CLI 创建并校验；runtime 独占写入 | runtime | 一实例一 home；不指向 `~/.dsh`；`shutdownInstance` 内删除，失败记录留给 `doctor` |
 | profile 补丁 / 空目录 | `CMP-runtime` | DSH | 启动时生成；可重建 |
 | `SessionOutcome` | `CMP-runtime` | executor / result | 请求级，不持久化 |
+| 主会话 token 用量（DSH 日志/投影缓存） | 外部 DSH 写入；`DshSessionUsageReader` 只读 | runtime 用量采集端口 → executor/result | 只读、不缓存落库；采集结果写入 `TaskResult.usage` 由 executor/result 交给流程 |
 | 进程组 pid / 退出状态 | `CMP-runtime` | runtime、CLI | 运行期；孤儿记录归 store |
 
 ## 6. 冷热与资源
@@ -221,13 +237,14 @@ interface RuntimeAdmin {
 | 隔离 | 并发两实例/两 session | 事件不串、home 不串 |
 | 诊断 | 缺 DSH、版本不兼容、home 不可写、残留 | 检查项与退出码 |
 | 活跃查询 | `hasActiveSession`：建 session true、close 后 false、force 关闭实例后 false | `tests/components/runtime/runtime.test.ts` |
+| token 用量采集 | 真实形态日志多 step/缓存字段/缺 total 求和、续跑差值、多 attempt、无 usage/仅 `used/size`、缺失/损坏/不支持/权限/负差值降级 `null`、子代理不计入、投影缓存兜底与差值、短重试、非法 sessionId；runtime `usage_update` 归一兼容 | `tests/components/runtime/dsh-usage.test.ts`（11 条，含 `dsh-usage-fixture.ts` 真实形态夹具）、`tests/components/runtime/runtime.test.ts` |
 
 ## 8. 预算与单独运行
 
 - 预算：目标 ≤45k token，上限 120k。
-- 单独运行：`bun test tests/components/runtime/`；用 ACP 桩（`tests/fixtures/fake-acp.mjs`），不调用真实模型。
+- 单独运行：`bun test tests/components/runtime/`（含 `dsh-usage.test.ts`）；用 ACP 桩（`tests/fixtures/fake-acp.mjs`），不调用真实模型。
 - 实现入口（T4）：`src/components/runtime/runtime.ts#AcpRuntime`、`runtime-instance.ts#startInstance`、`acp-client.ts#AcpConnection`、`acp-protocol.ts#AcpProtocol`、`profile.ts#writeProfilePatch`、`admin.ts#RuntimeAdmin`；测试 `tests/components/runtime/`。
-- 状态：`active`（单实例；多实例 home 派生待 S1）。
+- 状态：`active`（单实例；多实例 home 派生待 S1；2026-12-29 增加主会话 token 用量只读采集 `DshSessionUsageReader` 与共享解析器，采集失败降级 `null`、不影响任务结果）。
 
 ## 9. 开放问题
 

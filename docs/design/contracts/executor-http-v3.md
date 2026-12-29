@@ -12,7 +12,7 @@ supersedes: executor-http-v2
 
 > 本文件是调度器仓库权威文件的同步副本：`agent-flow-orchaster/docs/design/contracts/executor-http-v3.md`（交接快照见 `docs/works/2026-11-12-contract-v3-handoff/`）；冲突时以调度器侧为准。
 > 状态：**现行契约**。`P-01`–`P-03` 已实现（2026-11-11）；`P-04`/`P-05`、`taskSpacePath`、归档电平字段随运行编排实现（`T-RUN-06`）。相对 v2 的差异见 §11。
-> 修订：2026-11-12 按 client 评审（`docs/works/2026-11-12-contract-v3-handoff/review.md`）修订 `B-01`–`B-04`、`D-01`–`D-09`；见 §11.4。2026-11-15 修订 `workspacePath` 前置条件，允许根自身是 git 仓库/超项目；见 §11.5。2026-11-19 增 `TaskRequest.confirmation`（review 应急确认）；见 §11.7。2026-12-19 增可选能力 `workspace-files`；见 §11.9。2026-12-23 增可选能力 `file-preview-images`；见 §11.10。2026-12-27 澄清 `resumeSessionId` 缺省即新建 session、回退重入重置上下文可省略；见 §11.11。
+> 修订：2026-11-12 按 client 评审（`docs/works/2026-11-12-contract-v3-handoff/review.md`）修订 `B-01`–`B-04`、`D-01`–`D-09`；见 §11.4。2026-11-15 修订 `workspacePath` 前置条件，允许根自身是 git 仓库/超项目；见 §11.5。2026-11-19 增 `TaskRequest.confirmation`（review 应急确认）；见 §11.7。2026-12-19 增可选能力 `workspace-files`；见 §11.9。2026-12-23 增可选能力 `file-preview-images`；见 §11.10。2026-12-27 澄清 `resumeSessionId` 缺省即新建 session、回退重入重置上下文可省略；见 §11.11。2026-12-29 增 `usage` 加法可选字段 `cacheReadTokens`/`cacheWriteTokens`/`totalTokens`（`dashboard-stats-v1`，本副本仅最小同步）；见 §11.12。
 > v2 已由本版取代并归档：`docs/history/works/2026-11-12-contract-v3-handoff/executor-http-v2.md`，不再作为设计依据。v2 → v3 是开发期版本替换，不设兼容窗口、不保留双版本并行期。
 
 **端点**：`poll`（取任务 + 上报在跑状态 + 收停止/取消 + 收归档指令）、`result`（交结果）、`skill-packages`（取制品）、`session-log`（上传会话日志）、`run archive`（上传运行归档）。
@@ -237,7 +237,7 @@ v3 在此之上加两件事：**执行前有 task-space**（工作区内按 run 
   "message": "最终消息（可能被截断）",
   "truncated": false,
   "stopReason": "end_turn",
-  "usage": { "inputTokens": 1234, "outputTokens": 567 },
+  "usage": { "inputTokens": 1234, "outputTokens": 567, "cacheReadTokens": 301, "cacheWriteTokens": 0, "totalTokens": 2102 },
   "error": null,
   "startedAt": "2026-11-10T02:00:05Z",
   "finishedAt": "2026-11-10T02:31:20Z"
@@ -537,7 +537,13 @@ type TaskResult = {
   message: string;
   truncated: boolean;
   stopReason: string | null;
-  usage: { inputTokens?: number; outputTokens?: number } | null;
+  usage: {
+    inputTokens?: number;         // 未命中缓存的输入 token，非负整数
+    outputTokens?: number;        // 输出 token，非负整数
+    cacheReadTokens?: number;     // 加法可选（dashboard-stats-v1 §2.1）：缓存读取 token，非负整数
+    cacheWriteTokens?: number;    // 加法可选：缓存写入 token，非负整数
+    totalTokens?: number;         // 加法可选：合计 token，非负整数（按 DSH 统计口径）
+  } | null;                       // 无可用数据为 null；旧 client 可只带 inputTokens/outputTokens
   error: TaskError | null;
   signals?: TaskSignal[];              // 加法（C-14）；只在 succeeded 且采集到合法信号时出现
   startedAt?: string;
@@ -795,6 +801,14 @@ type ArchiveAck = {
 | `L-02` | 不新增/修改字段、端点或协议版本；确认点续跑、超时续跑与默认回退续跑语义不变 |
 
 以上为既有语义澄清，无 wire 字段增删或必填性变化，不升协议版本。
+
+### 11.12 2026-12-29 修订（`usage` 加法可选字段，`dashboard-stats-v1` 最小同步）
+
+| 编号 | 修订 |
+|---|---|
+| `U-01` | `P-02` 的 `TaskResult.usage` 加法新增可选字段 `cacheReadTokens`、`cacheWriteTokens`、`totalTokens`（有限非负整数；出现时校验，非法/缺失过滤）；原 `inputTokens`/`outputTokens` 语义不变，`usage` 为对象时至少含一个有效 token 字段，否则为 `null`；无数据/解析失败保持 `null` 且不影响任务状态与推进 |
+| `U-02` | 兼容：旧 client 只发 `inputTokens`/`outputTokens` 或 `null` 仍合法；新 client 发含新可选字段的对象时旧 orchestrator 按原行为忽略 `usage` 不报错；不改 `P-02` 路径/状态码/错误码，不升协议版本，不新增 capability token 或端点 |
+| `U-03` | 本副本仅最小同步 `usage` 类型/示例/修订说明（完整统计口径与采集语义见根 `docs/design/contracts/dashboard-stats-v1.md` §2）；已由 T7 复核并与 `af-orchestrator` 副本 §11.12 对齐（2026-12-29，两份副本均最小同步 `usage` 类型/示例/修订说明）；两份 `executor-http-v3` 副本的 D5 全量对账收敛仍保留为后续开放项（`REQ-0104-OQ3`） |
 
 ## 12 待定与已接受风险
 

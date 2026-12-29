@@ -3,7 +3,7 @@ layer: design
 module: execution-plane
 component: CMP-result
 status: active
-updated: 2026-11-12
+updated: 2026-12-29
 ---
 
 # CMP-result 组件规格（v2）
@@ -13,6 +13,7 @@ updated: 2026-11-12
 ## 1. 职责
 
 - 从 `SessionOutcome` 组装 `TaskResult`；
+- `usage` 共享校验归一（`shared/usage.ts#sanitizeUsage`：只保留有限非负整数的 5 个已知 token 字段，过滤非法/未知字段；无有效字段→`null`；旧 `inputTokens`/`outputTokens`/`null` 语义不变；非法/缺失不抛错）；
 - 组件错误码 → `ErrorClass`（v2 无 `retryable`）；v3 增 `session_log_too_large` → `runtime`；
 - UTF-8 安全截断（上限 256 KiB）；
 - 停止原因归一。
@@ -25,7 +26,7 @@ updated: 2026-11-12
 - `signals` 只在 `succeeded` 且采集到合法记录时写入；超过 8 条取最后 8 条，整段超 16 KiB 时丢弃（不截断 `reason`）。
 - `error` 为 `{class, code, message}`；无 `retryable`/`reason`。
 - `taskId`/`attempt` 来自上下文，不从模型输出推断。
-- `usage` 缺失为 `null`。
+- `usage`：`assemble` 统一走 `sanitizeUsage(outcome.usage)`（`dashboard-stats-v1` §2.1：`inputTokens`/`outputTokens` 原语义 + 可选 `cacheReadTokens`/`cacheWriteTokens`/`totalTokens`）；缺失/无有效字段为 `null`，非法/未知字段被过滤不报错；成功/失败/取消/超时结果均可携带已采集的有效 usage；`TaskResult` 其他字段与信号/截断规则不变。
 
 ## 3. 截断
 
@@ -45,4 +46,4 @@ updated: 2026-11-12
 
 ## 5. 验证
 
-`tests/components/result/result.test.ts`。
+`tests/components/result/result.test.ts`；token 用量扩展与兼容见 `tests/components/result/usage.test.ts`（4 条：五字段透传、旧字段/`null` 兼容、非法过滤与无有效字段 `null`、失败/取消/超时携带 usage 不改状态/错误语义）。

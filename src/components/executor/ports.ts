@@ -1,4 +1,4 @@
-import type { ExecutorRunInput, InstanceId, OrphanRecord, SkillSet, TaskId, TaskRecord, TaskResult, TaskState } from "./types.ts";
+import type { ExecutorRunInput, InstanceId, OrphanRecord, SkillSet, TaskId, TaskRecord, TaskResult, TaskState, TaskUsage } from "./types.ts";
 import type { McpServerSpec, SignalContractSpec, TaskSignal } from "../signal/contract.ts";
 import type { SignalPlan } from "../signal/plan.ts";
 
@@ -12,9 +12,13 @@ import type {
   PromptOptions,
   SessionOutcome,
   SessionRef,
+  SessionUsageBaseline,
   ShutdownMode,
   SkillPackageRef,
   InstalledSkills,
+  TokenUsageCollectInput,
+  TokenUsageSnapshotInput,
+  TokenUsageTotals,
 } from "./domain-types.ts";
 
 export type {
@@ -32,8 +36,12 @@ export type {
   SessionEvent,
   SessionOutcome,
   SessionRef,
+  SessionUsageBaseline,
   ShutdownMode,
   SkillPackageRef,
+  TokenUsageCollectInput,
+  TokenUsageSnapshotInput,
+  TokenUsageTotals,
 } from "./domain-types.ts";
 
 /** DSH 进程与 ACP 会话（CMP-runtime 实现）。 */
@@ -53,6 +61,14 @@ export interface RuntimePort {
   closeSession(session: SessionRef): Promise<void>;
   shutdownInstance(instance: InstanceHandle, mode: ShutdownMode): Promise<void>;
   activeSessions(instanceId: InstanceId): number;
+}
+
+/** 主会话 token 用量采集（CMP-runtime 实现；`dashboard-stats-v1` §2.2）：只读本地 DSH 数据，失败降级 null、不抛。 */
+export interface TokenUsagePort {
+  /** prompt 开始前记录基线；无法读取时返回 null。 */
+  snapshot(input: TokenUsageSnapshotInput): Promise<SessionUsageBaseline | null>;
+  /** prompt 结束后提取本次 attempt 新增的主会话用量；无数据/异常返回 null。 */
+  collect(input: TokenUsageCollectInput): Promise<TaskUsage | null>;
 }
 
 /** 只读观测（CMP-observer/recorder 实现）：attempt/session 事件与原文归档；失败不得影响执行。 */

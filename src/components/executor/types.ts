@@ -40,10 +40,17 @@ export type ErrorClass =
   | "scheduler"
   | "internal";
 
-export type Usage = {
+/** `P-02` 结果用量（`dashboard-stats-v1` §2.1 加法扩展；旧字段语义不变）。 */
+export type TaskUsage = {
   inputTokens?: number;
   outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  totalTokens?: number;
 };
+
+/** 兼容旧名；与 `TaskUsage` 等价。 */
+export type Usage = TaskUsage;
 
 export type TaskError = {
   class: ErrorClass;

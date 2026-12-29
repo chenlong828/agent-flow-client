@@ -81,6 +81,33 @@ export type SessionOutcome = {
   error?: RuntimeFailure;
 };
 
+/** DSH 投影缓存累计 token 分量（`dashboard-stats-v1` §2.2 数据源之一）。 */
+export type TokenUsageTotals = {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+};
+
+/** prompt 开始前采集的基线；供结果提取本次 attempt 新增用量（续跑只计差值）。 */
+export type SessionUsageBaseline = {
+  sessionId: SessionId;
+  logState: "ok" | "missing" | "unreadable";
+  logEventCount: number | null;
+  projcacheState: "ok" | "missing" | "unreadable";
+  projcacheTotals: TokenUsageTotals | null;
+};
+
+export type TokenUsageSnapshotInput = {
+  dshHome: string;
+  sessionId: SessionId;
+  resumed: boolean;
+};
+
+export type TokenUsageCollectInput = TokenUsageSnapshotInput & {
+  baseline: SessionUsageBaseline | null;
+};
+
 export type PromptOptions = {
   signal: AbortSignal;
   timeoutMs: number;

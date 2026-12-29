@@ -1,5 +1,6 @@
 import type { InstanceHandle, SessionEvent, SessionOutcome, SessionRef } from "../executor/ports.ts";
 import type { AcpConnection } from "./acp-client.ts";
+import { sanitizeUsage } from "../shared/usage.ts";
 
 export type SessionState = {
   ref: SessionRef;
@@ -88,7 +89,7 @@ export class RuntimeState {
       return;
     }
     if (update.sessionUpdate === "usage_update") {
-      if (state !== undefined) state.usage = normalizeUsage(update);
+      if (state !== undefined) state.usage = sanitizeUsage(update);
       this.#onEvent?.({ kind: "usage", sessionId });
       return;
     }
@@ -113,13 +114,3 @@ export class RuntimeState {
 
 }
 
-function normalizeUsage(update: Record<string, unknown>): SessionOutcome["usage"] {
-  const pick = (key: string): number | undefined => (typeof update[key] === "number" ? (update[key] as number) : undefined);
-  const inputTokens = pick("inputTokens");
-  const outputTokens = pick("outputTokens");
-  if (inputTokens === undefined && outputTokens === undefined) return null;
-  return {
-    ...(inputTokens === undefined ? {} : { inputTokens }),
-    ...(outputTokens === undefined ? {} : { outputTokens }),
-  };
-}

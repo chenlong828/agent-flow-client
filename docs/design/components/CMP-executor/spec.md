@@ -3,7 +3,7 @@ layer: design
 module: execution-plane
 component: CMP-executor
 status: active
-updated: 2026-12-27
+updated: 2026-12-29
 ---
 
 # CMP-executor 组件规格（v3）
@@ -15,7 +15,7 @@ updated: 2026-12-27
 ## 1. 职责与边界
 
 - **业务价值**：保证「一个任务怎么执行」的顺序与失败语义：容器校验 → task-space → 实例 → session → 技能 → prompt → 日志上传 → 结果落盘。
-- **负责**：任务状态 `received → running → settled`；同 `taskId` 单飞；实例级取消；`P-04` 日志上传时序（含 0 行空日志）；结果组装与落盘；孤儿记录。
+- **负责**：任务状态 `received → running → settled`；同 `taskId` 单飞；实例级取消；`P-04` 日志上传时序（含 0 行空日志）；主会话 token 用量采集端口调用（`TokenUsagePort`：prompt 前 `snapshot`、prompt 后 `collect`，失败降级不影响任务）；结果组装与落盘；孤儿记录。
 - **不负责**：调度器协议（gateway）、HTTP/ACP/文件细节（L0）、结果字段语义（result）、编排决策。
 - **删除测试**：删掉后「先装技能再 prompt」「一任务一 session」「结果先落盘」会散到 CLI 与 L0。
 
@@ -28,11 +28,11 @@ updated: 2026-12-27
 4. 若任务带 `resultSignal` 或 `confirmation`：`signal.prepare`（建目录/config/`--check`，一次 attempt 一个 server、每个契约一个工具）→ 得到 `mcpServers`；`resultSignal` 不支持时记 `signal.disabled` 继续（整个 attempt 不挂 MCP），`confirmation` 不支持时只跳过它并记 `signal.partial`，`confirmation.kind` 非 `confirmation_request` 时按 `signal_prepare_failed` 失败。
 5. 建立 session：`task.resumeSessionId` 缺省时调用 `runtime.newSession(cwd=容器根, {mcpServers})` 新建 session；存在时调用 `runtime.resumeSession(resumeSessionId, cwd=容器根, {mcpServers})` 续跑同一 session（cwd 必须与持久化一致，失败报 `protocol_error`，不退化为新建）。回退重入按节点配置重置上下文时由编排侧省略 `resumeSessionId`，client 走同一新建路径、无额外逻辑。随后 `journal.mark(running, {sessionId})`；挂载失败且 `error.data.details` 命中 `mcp-client(agentflow)` 时用**相同** `mcpServers` 重建一次，仍失败报 `failed(protocol, signal_mount_failed)`。
 6. `assets.install(task.skillSet, container)`：同 digest 短路；同容器安装由 assets 串行。
-7. `runtime.prompt(task.prompt, {signal, timeoutMs, idleTimeoutMs?, onEvent})`：`onEvent` 把原始 ACP 事件写入本次 attempt 的会话日志。
-8. prompt 结束**先 `signal.collect`（若启用）后关 session**；采集异常只记日志。
+7. prompt 前（session 建立/技能安装完成后、即将 `runtime.prompt` 前）调用 `tokenUsage?.snapshot({dshHome, sessionId, resumed: task.resumeSessionId !== undefined})` 记录本次 attempt 基线（未注入端口时跳过；异常被吞掉返回 `null`）；随后 `runtime.prompt(task.prompt, {signal, timeoutMs, idleTimeoutMs?, onEvent})`：`onEvent` 把原始 ACP 事件写入本次 attempt 的会话日志。
+8. prompt 结束**先 `signal.collect`（若启用）后关 session**；采集异常只记日志。在 `assemble` 前调用 `tokenUsage?.collect({..., baseline})` 提取本次 attempt 新增的主会话 token 用量（成功/失败/取消/超时路径均调用；异常被吞掉返回 `null`；未注入端口或 `null` 时保留 `outcome.usage` 旧语义）。
 9. `scheduler.uploadSessionLog(taskId, attempt, gz)`：**先传日志、拿到 `200` 再报结果**；无事件时传 0 行 gzip ndjson；`413` 时改为上传空日志并把结果置 `failed(session_log_too_large)`；`404` 时丢弃上传与结果。
-10. `result.assemble`（signals 与 message 共享预算）→ `journal.mark(settled, {result})` → `runtime.closeSession`。
-9. 返回 `TaskResult`；上报与 `accepted` 由 CLI 负责。
+10. `result.assemble`（signals 与 message 共享预算；仅当采集到非空 `usage` 时以 `{...outcome, usage: collected}` 覆盖，再由 `CMP-result` 统一 `sanitizeUsage`）→ `journal.mark(settled, {result})` → `runtime.closeSession`。
+11. 返回 `TaskResult`；上报与 `accepted` 由 CLI 负责。
 
 - 任何 prompt 之前的失败都进 `settled`，不 prompt；这些失败同样按第 7 步先传 0 行空日志再报结果。
 - 同 `taskId` 并发调用返回同一 Promise；不同 `taskId`（同实例）可并发。
@@ -44,6 +44,7 @@ updated: 2026-12-27
 | 端口 | 方法 | 说明 |
 |---|---|---|
 | `RuntimePort` | `ensureInstance` / `newSession` / `prompt` / `cancel` / `closeSession` / `shutdownInstance` / `activeSessions` | 一实例一进程；同实例多 session |
+| `TokenUsagePort`（2026-12-29 加法） | `snapshot` / `collect` | 主会话 token 用量采集（`CMP-runtime#DshSessionUsageReader` 实现，`dashboard-stats-v1` §2.2）；`NodeExecutorOptions.tokenUsage?` 可选注入，组合根 `compose.ts`（`run`）与 `serve-compose.ts`（`serve`）均注入；未注入/异常/无数据返回 `null` 且不改变任务语义；不新增端点/能力 token |
 | `WorkspacePort` | `ensureContainer` / `validate` / `resolve` / `ensureTaskSpace` / `packTaskSpace` / `inputs` | 容器预置、路径约束、task-space 与初始资料写入 |
 | `RunInputPort` | `listRunInputs` / `downloadRunInput` | 初始资料拉取（`EXE-06/07`）；未注入时不拉取 |
 | `AssetPort` | `install` / `verify` / `currentDigest` | 替换不叠加、digest 幂等 |
@@ -64,13 +65,15 @@ updated: 2026-12-27
 4. 同 `taskId` 至多一个在跑实例；重复调用返回同一结果 Promise。
 5. 取消/超时不等待 prompt 自然结算；结果 `cancelled`/`timeout`。
 6. 不自动重跑；重派是新 `attempt`。
+7. token 用量采集只读本机 DSH 数据、不阻塞/不改变任务状态/消息/错误/信号/session 关闭/journal/调度推进；采集端口或其内部异常一律被吞掉并降级（无有效新用量时保留 `outcome.usage` 旧协议值或 `null`）；只计主会话本次 attempt 新增，不含子代理；续跑不重复累计；`usage` 字段非法值在结果组装时过滤（整对象无有效字段→`null`）。
 
 ## 5. 数据所有权
 
 | 数据 | 写入口 | 一致性 |
 |---|---|---|
 | 在跑任务、结果缓存 | executor | 运行期；可从 journal 重建 |
-| 任务状态/结果 | store（经 JournalPort） | 追加写；`settled` 先落盘 |
+| 任务状态/结果 | store（经 JournalPort） | 追加写；`settled` 先落盘（`result.usage` 新可选字段原样持久化） |
+| token 采集基线/当次结果 | executor（经 `TokenUsagePort` 读取；内存传递） | 不落库、不缓存到 client 状态；由 `CMP-runtime` 只读本机 DSH 数据，结果写入 `TaskResult.usage` |
 
 ## 6. 验证
 
@@ -81,10 +84,11 @@ updated: 2026-12-27
 | 会话 | 缺省新建 session；`resumeSessionId` 存在走 `session/resume` 且失败不降级；续跑信号归因 | `tests/components/executor/signal-flow.test.ts`、`execute.test.ts`、`tests/components/runtime/runtime.test.ts` |
 | 失败 | 技能失败不 prompt；超时；取消 | 同上 |
 | 结果 | 截断、分类 | `tests/components/result/result.test.ts` |
+| token 用量 | 成功/失败/超时/取消结果携带已采集 usage 且不改语义；续跑新 attempt 只上报本次新增；旧协议 `input/output` 与 `null` 兼容；无 DSH home/非 DSH 夹具/端口异常降级 `null`；未注入端口保持原行为 | `tests/components/executor/execute-usage.test.ts`（9 条）、`tests/scenarios/s0-exec.test.ts`（真实形态日志端到端） |
 
 ## 7. 单独运行
 
-`bun test tests/components/executor/`；桩实现 4 个端口，不启动 DSH。
+`bun test tests/components/executor/`（含 `execute-usage.test.ts`）；桩实现 4 个端口，不启动 DSH。token 采集端口由组合根注入 `CMP-runtime#DshSessionUsageReader`（`bun test tests/components/runtime/dsh-usage.test.ts`）。
 
 ## 8. 开放问题
 

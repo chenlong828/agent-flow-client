@@ -4,7 +4,7 @@ import { FileStore } from "../store/store.ts";
 import { FileSessionLogStore } from "../store/session-logs.ts";
 import { FileWorkspace } from "../workspace/workspace.ts";
 import { LocalAssets } from "../assets/assets.ts";
-import { AcpRuntime } from "../runtime/runtime.ts";
+import { AcpRuntime, DshSessionUsageReader } from "../runtime/runtime.ts";
 import { resolveDshCommand } from "../runtime/dsh.ts";
 import { HttpScheduler } from "../gateway/gateway.ts";
 import { HttpTransport } from "../gateway/transport.ts";
@@ -92,6 +92,7 @@ function createExecutor(input: {
     sessionLogs: input.sessionLogs,
     journal: input.store,
     dshHome: config.acp.dshHome,
+    tokenUsage: new DshSessionUsageReader(),
     ...(input.observation === undefined ? {} : { observation: input.observation }),
     runs: input.runs,
     signals: input.signals,

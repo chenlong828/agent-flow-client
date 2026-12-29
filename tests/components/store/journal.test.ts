@@ -62,3 +62,20 @@ describe("v2 journal", () => {
     await expect(journal.mark("missing", "running")).rejects.toThrow("不存在");
   });
 });
+describe("usage 扩展字段持久化", () => {
+  test("settled 结果写入 journal 后读回保留全部 token 字段", async () => {
+    const root = await mkdtemp(join(tmpdir(), "afc-v2-journal-usage-"));
+    const usage = { inputTokens: 10, outputTokens: 20, cacheReadTokens: 30, cacheWriteTokens: 40, totalTokens: 100 };
+    const journal = new FileJournal({ stateRoot: root });
+    await journal.init();
+    await journal.append(record({ taskId: "task-usage" }));
+    await journal.mark("task-usage", "running");
+    await journal.mark("task-usage", "settled", { result: { ...result, taskId: "task-usage", usage } });
+    const raw = await readFile(join(root, "journal.jsonl"), "utf8");
+    const lines = raw.trim().split("\n").map((line) => JSON.parse(line) as TaskRecord);
+    expect(lines.at(-1)?.result?.usage).toEqual(usage);
+    const restored = await new FileJournal({ stateRoot: root }).settled();
+    expect(restored[0]?.taskId).toBe("task-usage");
+    expect(restored[0]?.result?.usage).toEqual(usage);
+  });
+});

@@ -2,7 +2,7 @@
 layer: design
 module: execution-plane
 status: designed
-updated: 2026-12-26
+updated: 2026-12-29
 flow: FLOW-EXEC-001
 scenario: SCN-0001
 domain: 执行面
@@ -18,6 +18,9 @@ entries:
   - component: CMP-result
     path: src/components/result/result.ts
     symbol: assemble
+  - component: CMP-runtime
+    path: src/components/runtime/dsh-usage.ts
+    symbol: DshSessionUsageReader
 docs:
   - path: docs/design/architecture.md
     heading: 5. 主流程
@@ -51,13 +54,13 @@ tests:
 - 生产：`serve` 通过 `poll` 领取任务并执行。
 - 本地：`run --request` 用同一形状的 `TaskRequest` 触发同一执行内核，只是不经调度器。
 
-本场景不覆盖编排决策（下一节点、评审、分支、fan-out 拆分、回退）、界面与跨 client 迁移。字段级语义见 [`executor-http-v3.md`](../../../../contracts/executor-http-v3.md)。
+本场景不覆盖编排决策（下一节点、评审、分支、fan-out 拆分、回退）、界面与跨 client 迁移。字段级语义见 [`executor-http-v3.md`](../../../../contracts/executor-http-v3.md)。2026-12-29 起补充 token 用量采集与 `usage` 加法兼容（`dashboard-stats-v1` §2）：`CMP-executor` 在 prompt 前/后经 `TokenUsagePort` 采集本次 attempt 主会话新增 token 用量，`CMP-result` 统一 `sanitizeUsage` 后随 `TaskResult.usage`（可选 `cacheReadTokens`/`cacheWriteTokens`/`totalTokens`）落 journal 与上报；无数据/解析失败降级 `null` 且不影响任务语义，旧字段/旧协议兼容。
 
 ## 2. 入口
 
-- `CMP-cli`：`serve` 常驻领取；`run --request` 单次执行。
-- `CMP-executor`：`NodeExecutor`，负责尝试状态、执行顺序、取消与结算。
-- `CMP-runtime` / `CMP-workspace` / `CMP-assets` / `CMP-result` / `CMP-signal`：由组合根注入的端口实现。
+- `CMP-cli`：`serve` 常驻领取；`run --request` 单次执行；组合根 `compose.ts`/`serve-compose.ts` 注入 `tokenUsage: new DshSessionUsageReader()`。
+- `CMP-executor`：`NodeExecutor`，负责尝试状态、执行顺序、取消与结算，以及 `NodeExecutorOptions.tokenUsage?` 的 prompt 前 `snapshot` / prompt 后 `collect` 调用。
+- `CMP-runtime` / `CMP-workspace` / `CMP-assets` / `CMP-result` / `CMP-signal`：由组合根注入的端口实现；token 采集实现见 `CMP-runtime` 的 `src/components/runtime/dsh-usage.ts#DshSessionUsageReader`（只读主会话日志/投影缓存，共享解析器 `shared/dsh-session-log.ts`、校验 `shared/usage.ts`、`shared/json-record.ts`；`observer/subagent-reader.ts` 保留 re-export 兼容入口）。
 
 ## 3. 运行序
 
@@ -68,8 +71,8 @@ tests:
 3. **准备实例**：`CMP-workspace` 校验预置容器；`CMP-runtime` 确保 DSH 实例可用。
 4. **建立 session**：普通尝试新建 session，cwd 固定为容器根；带 `resumeSessionId` 的续跑用 `session/resume` 复用该 session。
 5. **刷技能**：`CMP-assets` 下载、校验并原子替换容器根 `.dsh/skills`；同 digest 短路，失败回滚且不 prompt。
-6. **执行**：下发 prompt，消费 ACP 事件；强制执行 `timeoutMs` 与可选的 idle 看门狗。
-7. **结算**：`CMP-result` 组装 `TaskResult`；结果先写入 journal（`settled`），再上传会话日志，随后 `reportResult`。`accepted=true` 后记 `reported`；未确认前留在 `finished[]`，重启后补报。
+6. **执行**：prompt 前（session 建立、技能安装完成后）调用 `tokenUsage?.snapshot({dshHome, sessionId, resumed})` 记录本次基线；下发 prompt，消费 ACP 事件；强制执行 `timeoutMs` 与可选的 idle 看门狗；prompt 结束后（成功/失败/取消/超时路径）调用 `tokenUsage?.collect({..., baseline})` 从本机 DSH 主会话日志/投影缓存提取本次 attempt 新增 token 用量（只计本次、不含子代理、异常吞掉降级 `null`，不改变任务状态/结果/关闭流程）。
+7. **结算**：`CMP-result` 组装 `TaskResult`（采集到非空 usage 时覆盖 `outcome.usage`；`assemble` 统一 `sanitizeUsage` 过滤非法/未知字段，无有效字段→`null`，旧字段语义不变）；结果先写入 journal（`settled`，含 `usage` 新可选字段），再上传会话日志，随后 `reportResult`。`accepted=true` 后记 `reported`；未确认前留在 `finished[]`，重启后补报。
 8. **归档**：收到 `archiveRequests` 后，后台打包 task-space 为 tar.gz 并上传，完成后通过 `archivedRuns[]` 回报。
 9. **收尾**：关闭 session；按控制信号停止领取或立即取消对应实例的任务。
 
@@ -83,10 +86,12 @@ tests:
 - 会话日志上传失败：日志先于结果；允许空日志；`413` 转空日志并以 `failed(session_log_too_large)` 结算；`404` 放弃本次上传。
 - 崩溃或重启：清理孤儿与残留 session；补报 `settled` 结果；其他未完成任务等调度器重派；client 不自动重跑。
 - 调度器不可达：退避重连；达到阈值退出 6；401 或协议不兼容退出 3。
+- token 采集降级：无 DSH home/非 DSH 夹具、日志或投影缓存缺失/损坏/不支持格式/权限失败/超限、只有上下文 `used/size`、无 usage 事件、负差值、非法 sessionId、采集端口抛异常、日志落盘延迟超过短重试上限 → `usage=null`（或保留旧 ACP `outcome.usage`），任务状态/结论/消息/错误/信号/journal/推进不变；子代理日志不读取不计入；续跑无可信基线时宁缺不重计。
 
 ## 4. 不可变引用
 
-- [执行面契约 v3](../../../../contracts/executor-http-v3.md)：任务、结果、会话日志、运行归档、task-space 与初始资料。
+- [执行面契约 v3](../../../../contracts/executor-http-v3.md)：任务、结果、会话日志、运行归档、task-space 与初始资料；`TaskResult.usage` 加法可选字段与修订见 §11.12（`dashboard-stats-v1` §2.1；旧 `inputTokens`/`outputTokens`/`null` 语义不变，旧 client/旧 orchestrator 兼容；D5 全量对账保留为后续开放项）。
+- 根契约 `dashboard-stats-v1` §2.2：主会话 token 采集语义（本次 attempt 新增、不含子代理、失败降级、不改任务语义）；`CMP-runtime` §2.8/§3.6、`CMP-executor` §2/§3/§4、`CMP-result` §2 与 `docs/design/test-matrix.md` §8。
 - ACP：`session/new`、`session/resume`、`session/prompt`、`session/update`、`session/cancel`、`session/close`。
 - DSH 基线：`0.2.2-alpha.2`；升级前复跑关键用例。
 - `DSH_HOME`：client 使用独立目录，不得指向 `~/.dsh`；session 按 home 归属。
@@ -170,6 +175,18 @@ tests:
 | UC-30 | 凭据泄漏 | 日志与结果脱敏，凭据不进入边界 |
 | UC-31 | 会话隔离 | `DSH_HOME` 不指向 `~/.dsh`；观测只按已记录的 session 查询 |
 
+### token 用量采集与 usage 兼容（2026-12-29）
+
+| ID | 用例 | 期望行为 |
+|---|---|---|
+| UC-32 | 真实形态日志多 step/cache 字段 | 主会话 `assistant/message.data.usage` 聚合 `inputTokens`/`outputTokens`/`cacheReadTokens`/`totalTokens`；出现 `cacheWriteTokens` 时采集；缺 `totalTokens` 按已有分量求和 |
+| UC-33 | 续跑不重复累计 | 同一 session 二次 prompt / 多 attempt 只统计本次 prompt 后新增切片，不重复计入历史累计；`resume` 基线缺失且无缓存差值→`null` |
+| UC-34 | 多 attempt / 子代理不计入 | 同一任务多 attempt 各自结果只带本次新增；父日志有 `subagent/catalog` 或子日志含大额 usage 时主会话只计父自身，不递归读取子会话 |
+| UC-35 | 降级 `null` 不伤任务 | 无 DSH home/非 DSH 夹具、日志缺失/损坏/不支持版本/权限失败/超限、只有 `used/size`、无 usage 事件、投影缓存全零/非法/负差值、采集端口抛异常、短重试超时均返回 `null` 或保留旧协议值；任务状态/消息/错误/信号/关闭/journal/推进不变 |
+| UC-36 | 失败/取消/超时带 usage | prompt 已开始且产生可读 usage 时，失败/取消/超时结果仍可携带已采集分量且保留原状态/错误/信号语义；prompt 前失败/取消不采集 |
+| UC-37 | 投影缓存兜底与安全 | 日志不可用/无 usage 时使用 `session_projcache` totals（新 session）或 `after-before` 差值（续跑）；非法 sessionId（路径穿越）不读文件返回 `null`；不写 DSH home、不读凭据 |
+| UC-38 | 结果/序列化兼容 | `TaskResult.usage` 五字段经 `CMP-result` 透传/过滤（非法字段丢弃、整对象无有效字段→`null`），journal 读回/`P-02` 请求体/`run` stdout 不丢字段；旧 `inputTokens`/`outputTokens`/`null` 合法；旧 orchestrator 忽略新字段不报错 |
+
 ## 6. 可靠性需求与门禁
 
 `R-01`…`R-10` 的定义与 owner 见 [`REQ-0002`](../../../../../requirements/REQ-0002-execution-reliability.md) §4。
@@ -200,6 +217,15 @@ UC 到测试文件的完整映射见 [`test-matrix.md`](../../../../test-matrix.
 
 补充：UC-01…UC-31 的测试实现与新增能力（初始资料、会话日志、归档、信号、续跑、观测面、工作区文件面）见测试矩阵与对应契约。
 
+**token 用量采集与 usage 兼容专项测试映射（2026-12-29，普通描述标题，未占/未新增 `TC-*` 编号；完整映射见 [`test-matrix.md`](../../../../test-matrix.md) §8）：**
+
+| 覆盖（对应 UC） | 测试文件 | 数量/结果 |
+|---|---|---|
+| UC-32…UC-37 采集器/降级/续跑/子代理/投影缓存/短重试/安全 + `runtime.test.ts` 归一 | `tests/components/runtime/dsh-usage.test.ts`（夹具 `tests/components/runtime/dsh-usage-fixture.ts`）、`tests/components/runtime/runtime.test.ts` | 11 条 + 1 条；T2 实跑通过 |
+| UC-35/UC-36/UC-38 执行内核集成（成功/失败/超时/取消、续跑、旧协议、无 DSH home、端口异常、未注入端口） | `tests/components/executor/execute-usage.test.ts` | 9 条；通过 |
+| UC-38 `CMP-result` 透传/旧字段兼容/非法过滤/失败取消超时带 usage | `tests/components/result/usage.test.ts` | 4 条；通过 |
+| UC-38 journal/`P-02`/端到端 | `tests/components/store/journal.test.ts`、`tests/components/gateway/gateway.test.ts`、`tests/scenarios/s0-exec.test.ts`、`tests/fixtures/fake-acp.mjs` | 各新增 1 条；T2 定向 7 文件 59 pass / 0 fail，全量 `bun test` 358 pass / 8 既有环境失败（7 项缺 `zip`、1 项主机 PATH 有 `dsh`，与本次改动无关） |
+
 ## 8. 覆盖边界
 
-覆盖本机执行、结果与日志交付、任务级并发的隔离，以及超时、取消和崩溃恢复。不覆盖编排决策、评审、跨 client 迁移、界面、多实例 home 派生（OQ-009）和产物上传语义之外的工作区管理。
+覆盖本机执行、结果与日志交付、任务级并发的隔离，以及超时、取消和崩溃恢复；2026-12-29 增补主会话 token 用量采集/`usage` 加法兼容（UC-32…UC-38，采集失败降级且不影响任务语义）。不覆盖编排决策、评审、跨 client 迁移、界面、多实例 home 派生（OQ-009）和产物上传语义之外的工作区管理；不覆盖子代理内部 token 统计、历史回填（根契约 `dashboard-stats-v1` 已知边界）与 DSH/ACP 协议修改。

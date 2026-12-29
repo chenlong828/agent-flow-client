@@ -9,16 +9,18 @@ import type {
   RuntimeFailure,
   RuntimePort,
   SessionRef,
+  SessionUsageBaseline,
   SignalPort,
   WorkspacePort,
   ObservationPort,
   RunInputPort,
   RunRegistryPort,
+  TokenUsagePort,
 } from "./ports.ts";
 import { SignalRunner, type SignalContext } from "./signal-runner.ts";
 import type { SchedulerPort } from "./scheduler-port.ts";
 import type { SessionOutcome } from "./ports.ts";
-import type { TaskRequest, TaskResult } from "./types.ts";
+import type { TaskRequest, TaskResult, TaskUsage } from "./types.ts";
 import type { TaskSignal } from "../signal/contract.ts";
 import { assemble, classify } from "../result/result.ts";
 import { cancelledOutcome, codeOf } from "./executor-helpers.ts";
@@ -49,6 +51,8 @@ export type NodeExecutorOptions = {
   signals?: SignalPort;
   /** `session/new` 超时（A-07）；默认由 runtime 决定。 */
   sessionNewTimeoutMs?: number;
+  /** 主会话 token 用量采集（`dashboard-stats-v1` §2.2）；未注入时保持既有 usage 来源。 */
+  tokenUsage?: TokenUsagePort;
   /** 结构化事件出口（signal.*）；不参与执行语义。 */
   log?: (event: string, detail?: Record<string, unknown>) => void;
   observation?: ObservationPort;
@@ -145,14 +149,20 @@ export class NodeExecutor {
     let outcome: SessionOutcome | undefined;
     let attemptId: string | null = null;
     let signalContext: SignalContext | undefined;
+    let promptAttempted = false;
+    let usageBaseline: SessionUsageBaseline | null = null;
     try {
       const prepared = await this.#prepareTask(task, startedAt);
       session = prepared.session;
       attemptId = prepared.attemptId;
       signalContext = prepared.signalContext;
-      outcome = controller.signal.aborted
-        ? cancelledOutcome(session.sessionId)
-        : await this.#prompt(session, task, controller, attemptId);
+      if (controller.signal.aborted) {
+        outcome = cancelledOutcome(session.sessionId);
+      } else {
+        promptAttempted = true;
+        usageBaseline = await snapshotSessionUsage(this.#options, session, task);
+        outcome = await this.#prompt(session, task, controller, attemptId);
+      }
     } catch (error) {
       const code = codeOf(error);
       const failure: RuntimeFailure = {
@@ -163,7 +173,9 @@ export class NodeExecutor {
       outcome = { sessionId: session?.sessionId ?? "", finalText: "", stopReason: null, usage: null, error: failure };
     }
     const signals = await this.#signal.collect(task, signalContext, outcome);
-    const result = assemble(outcome, {
+    const collectedUsage = promptAttempted ? await collectSessionUsage(this.#options, task, session, usageBaseline) : null;
+    const resultOutcome = collectedUsage === null ? outcome : { ...outcome, usage: collectedUsage };
+    const result = assemble(resultOutcome, {
       taskId: task.taskId,
       attempt: task.attempt,
       maxResultBytes: this.#options.maxResultBytes ?? MAX_RESULT_BYTES,
@@ -276,5 +288,43 @@ export class NodeExecutor {
     } finally {
       await appends;
     }
+  }
+}
+
+async function snapshotSessionUsage(
+  options: NodeExecutorOptions,
+  session: SessionRef,
+  task: TaskRequest,
+): Promise<SessionUsageBaseline | null> {
+  const port = options.tokenUsage;
+  if (port === undefined) return null;
+  try {
+    return await port.snapshot({
+      dshHome: options.dshHome,
+      sessionId: session.sessionId,
+      resumed: task.resumeSessionId !== undefined,
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function collectSessionUsage(
+  options: NodeExecutorOptions,
+  task: TaskRequest,
+  session: SessionRef | undefined,
+  baseline: SessionUsageBaseline | null,
+): Promise<TaskUsage | null> {
+  const port = options.tokenUsage;
+  if (port === undefined || session === undefined) return null;
+  try {
+    return await port.collect({
+      dshHome: options.dshHome,
+      sessionId: session.sessionId,
+      resumed: task.resumeSessionId !== undefined,
+      baseline,
+    });
+  } catch {
+    return null;
   }
 }

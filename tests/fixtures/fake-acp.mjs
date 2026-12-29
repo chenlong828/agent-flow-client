@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // 测试用 ACP 服务器：覆盖 initialize/session/new/prompt/update/permission/cancel/close。
 import { spawn } from "node:child_process";
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 
 if (process.argv.includes("-V")) {
   process.stdout.write("0.2.2-alpha.2\n");
@@ -57,9 +58,34 @@ function finish(sessionId, promptId, stopReason = "end_turn") {
   result(promptId, { stopReason, usage: { inputTokens: 3, outputTokens: 2 } });
 }
 
+function appendTokenUsageSessionLog() {
+  const path = process.env.FAKE_ACP_SESSION_LOG;
+  if (!path) return;
+  mkdirSync(dirname(path), { recursive: true });
+  const sessionId = process.env.FAKE_ACP_SESSION_ID || "s-1";
+  const now = Date.now();
+  const lines = [];
+  if (!existsSync(path)) {
+    lines.push(JSON.stringify({ type: "session", version: 4, id: sessionId, createdAt: now }));
+  }
+  lines.push(JSON.stringify({ type: "turn/start", seq: 1, time: now, data: { turn: 1 } }));
+  lines.push(JSON.stringify({
+    type: "assistant/message",
+    seq: 2,
+    time: now + 1,
+    data: {
+      content: [{ type: "text", text: "done" }],
+      usage: { inputTokens: 1296, outputTokens: 279, totalTokens: 7591, cacheReadTokens: 6016 },
+    },
+  }));
+  lines.push(JSON.stringify({ type: "turn/end", seq: 3, time: now + 2, data: { reason: { kind: "completed" } } }));
+  appendFileSync(path, `${lines.join("\n")}\n`);
+}
+
 function handlePrompt(id, params) {
   const sessionId = params.sessionId;
   const text = params.prompt?.[0]?.text ?? "";
+  appendTokenUsageSessionLog();
   if (text.includes("CRASH")) {
     setTimeout(() => process.exit(3), 10);
     return;

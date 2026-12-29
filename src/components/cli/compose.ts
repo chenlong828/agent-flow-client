@@ -3,7 +3,7 @@ import { FileStore } from "../store/store.ts";
 import { FileSessionLogStore } from "../store/session-logs.ts";
 import { FileWorkspace } from "../workspace/workspace.ts";
 import { LocalAssets } from "../assets/assets.ts";
-import { AcpRuntime } from "../runtime/runtime.ts";
+import { AcpRuntime, DshSessionUsageReader } from "../runtime/runtime.ts";
 import { S0_MODEL, type ProfileModel } from "../runtime/profile.ts";
 import { resolveDshCommand } from "../runtime/dsh.ts";
 import { NodeExecutor } from "../executor/executor.ts";
@@ -72,6 +72,7 @@ export async function composeForRun(
     sessionLogs,
     journal: store,
     dshHome: config.acp.dshHome,
+    tokenUsage: new DshSessionUsageReader(),
     signals,
     sessionNewTimeoutMs: config.acp.sessionNewTimeoutMs,
     log: (event, detail) =>
