@@ -2,7 +2,7 @@
 layer: design
 module: global
 status: current
-updated: 2026-12-29
+updated: 2026-12-31
 ---
 
 # 场景 UC → 测试矩阵（executor contract v3）
@@ -174,3 +174,43 @@ updated: 2026-12-29
 | 真实 serve 进程能力头与附件落盘/0400/不解压/下载请求 | `CMP-cli` / `CMP-gateway` / `CMP-executor` | `tests/scenarios/v3-serve.test.ts` | 「通用附件：md/zip/octet-stream 按服务端清洗名落盘、保留扩展名/unicode、0400，不执行不解压」；能力头断言更新为新前缀 | existing |
 
 执行证据（2026-12-29 T3，详见 `task-spaces/20261229-130459/T3-result.md`）：定向 `bun test tests/components/gateway tests/components/executor/execute.test.ts tests/components/workspace/task-space.test.ts tests/components/cli/poll-capabilities.test.ts tests/scenarios/v3-serve.test.ts` **83 pass / 0 fail**（退出 0）；全量 `bun test` **379 pass / 8 fail**（退出 1，8 项与改动前基线一致：1 项缺 `AF_LLM_BASE_URL`、7 项本机缺 `zip`，均既有环境限制，非本次回归）；`bun run typecheck`、`bun run docs:check` 退出 0。T8 独立复核通过（2026-12-29，`task-spaces/20261229-130459/result.md` §3/§4、`evidence/t8/{af-client-static.log,af-client-test.log,cross-layer.log}`）：定向 83 pass/0 fail、全量 379 pass/8 fail（8 项既有环境失败：缺 `AF_LLM_BASE_URL` 1 项 + 缺 `zip` 7 项）、`typecheck`/`docs:check` 退出 0；真实跨层链路中本 client 以真实 `HttpScheduler`/`HttpTransport`/`parseRunInputs`/`seedRunInputs`/`TaskSpaceInputs`/`FileWorkspace` 接收 7 类初始资料并落盘 0400/sha256/路径安全、旧 client 仅 `run-inputs` 时附件 409/纯图片 201；未走 `dev-worktree` 真实 UI↔真实编排联调（UI 由 fake B1 浏览器场景覆盖）；本矩阵不记录未实跑项为通过。
+
+## 11 调度器代理专项（`REQ-0114`，2026-12-31）
+
+来源：根需求 [`REQ-0114`](../../../docs/requirements/REQ-0114-client-harness-proxy-support.md)、根验证用例 [`WS-TC-0128`](../../../docs/test_matrix/WS-TC-0128-client-harness-proxy-support.md)；client 侧规格 [`CMP-cli`](components/CMP-cli/spec.md)「调度器代理（REQ-0114，2026-12-31）」、[`CMP-gateway`](components/CMP-gateway/spec.md)「代理传输（REQ-0114，2026-12-31）」；场景 `SCN-0002`。本次新增/更新测试使用 `TC-CLT-PROXY-*` 标题映射（三位编号校验仅用于场景 frontmatter 的 `TC-CLT-*`/`TC-CONFIG-*` 等既有锚点，本表作为验收/追溯映射；`TC-CLT-PROXY-31` 未定义/空缺，不纳入映射）；既有 `TC-CONFIG-001`–`006`、`TC-CLT-ENR-1`–`4`、`TC-CLT-HTTP-1`–`10` 与全部既有回归保持。
+
+| 用例 | 场景 | 主责组件 | 测试文件 | 测试 ID | 标题/断言摘要 | 状态 |
+|---|---|---|---|---|---|---|
+| 配置默认/关闭 | 无表/空表/仅 `enabled=true`/`enabled=false` 直连 | `CMP-cli` | `tests/components/cli/proxy-config.test.ts` | `TC-CLT-PROXY-1` | 「无表/空表/仅 enabled=true/enabled=false 均直连」 | existing |
+| 配置解析 | 两类协议、认证、域名/IPv6、空白口令保留与冻结 | `CMP-cli` | 同上 | `TC-CLT-PROXY-2` | 「socks5/http、认证、域名/IPv6、空白口令保留与冻结」 | existing |
+| 无 url 仍校验 | `scheduler.url` 为空仍解析合法代理 | `CMP-cli` | 同上 | `TC-CLT-PROXY-3` | 「scheduler.url 为空时仍解析合法代理」 | existing |
+| 环境变量边界 | 不读 `HTTP_PROXY` 等、无 `AF_*` 覆盖 | `CMP-cli` | 同上 | `TC-CLT-PROXY-4` | 「不读取 HTTP_PROXY 等代理变量、无 AF_* 代理覆盖」 | existing |
+| 结构正反例 | 非表、未知键、`enabled` 非布尔 | `CMP-cli` | 同上 | `TC-CLT-PROXY-5` | 「非表、未知键、enabled 非布尔」 | existing |
+| 类型正反例 | 缺失/大小写/未知/非字符串拒绝 | `CMP-cli` | 同上 | `TC-CLT-PROXY-6` | 「缺失/大小写/未知/非字符串均拒绝」 | existing |
+| host 正反例 | 缺失/空白/非法字符/方括号/伪 IPv6/超长/非字符串 | `CMP-cli` | 同上 | `TC-CLT-PROXY-7` | 「缺失、空白、非法字符、方括号/伪 IPv6、超长与非字符串」 | existing |
+| port 正反例 | 缺失/字符串/浮点/布尔/越界 | `CMP-cli` | 同上 | `TC-CLT-PROXY-8` | 「缺失/字符串/浮点/布尔/越界均拒绝」 | existing |
+| 凭据校验 | 类型、UTF-8 字节长度、控制字符与配对 | `CMP-cli` | 同上 | `TC-CLT-PROXY-9` | 「类型、长度（UTF-8 字节）、控制字符与配对」 | existing |
+| 无 url 非法代理 | 无 `scheduler.url` 时非法代理仍 `config_invalid`/2 | `CMP-cli` | 同上 | `TC-CLT-PROXY-10` | 「无 scheduler.url 时非法代理仍 config_invalid/2」 | existing |
+| doctor/CLI 脱敏 | `doctor` 检查项、人性化/JSON、生效配置行 | `CMP-cli` | 同上 | `TC-CLT-PROXY-11` | 「doctor 检查项、人性化/JSON 输出与生效配置行」 | existing |
+| 启动前错误脱敏 | `config_invalid`/2 且不泄露凭据 | `CMP-cli` | 同上 | `TC-CLT-PROXY-12` | 「启动前 config_invalid/2 且不泄露凭据」 | existing |
+| 双协议请求 | SOCKS5/HTTP × 无认证/认证：方法/头/二进制/认证隔离 | `CMP-gateway` | `tests/components/gateway/proxy-fetch.test.ts` | `TC-CLT-PROXY-13` | 「SOCKS5/HTTP × 无认证/认证：方法/头/二进制 body 与认证隔离」 | existing |
+| HTTPS/SNI/CA | CONNECT/SOCKS5：SNI、认证隔离、IP 无 SNI、CA 注入 | `CMP-gateway` | 同上 | `TC-CLT-PROXY-14` | 「CONNECT/SOCKS5：SNI、认证隔离、IP 无 SNI 与 CA 注入」 | existing |
+| 目标 TLS 边界 | 自签与主机名不匹配原样抛出，不归代理错误 | `CMP-gateway` | 同上 | `TC-CLT-PROXY-15` | 「自签与主机名不匹配原样抛出，不归类为代理错误」 | existing |
+| 方法与 IPv6 | PUT/PATCH/DELETE/HEAD、set-cookie、IPv6 ATYP/CONNECT | `CMP-gateway` | 同上 | `TC-CLT-PROXY-16` | 「PUT/PATCH/DELETE/HEAD、set-cookie 与 IPv6 ATYP/CONNECT authority」 | existing |
+| 错误与脱敏 | 认证/CONNECT/协议/关闭/不可达错误与脱敏 | `CMP-gateway` | 同上 | `TC-CLT-PROXY-17` | 「认证/CONNECT/协议/关闭/不可达错误与脱敏」 | existing |
+| CONNECT 失败分类 | 认证/拒绝/非法响应/不完整/关闭/不可达 | `CMP-gateway` | 同上 | `TC-CLT-PROXY-18` | 「CONNECT 失败分类（认证/拒绝/非法响应/不完整/关闭/不可达）」 | existing |
+| Abort/流取消 | 握手/连接/响应前 Abort、预取消与流读取取消 | `CMP-gateway` | 同上 | `TC-CLT-PROXY-19` | 「握手/连接/响应前 Abort、预取消与流读取 Abort/cancel」 | existing |
+| 大响应与流 | 两类协议 2 MiB 二进制与分块流原样转发 | `CMP-gateway` | 同上 | `TC-CLT-PROXY-20` | 「两类协议 2MiB 二进制与分块流原样转发」 | existing |
+| 并发隔离 | 两类代理 × 两目标 × 并行请求不串用 | `CMP-gateway` | 同上 | `TC-CLT-PROXY-21` | 「两类代理 × 两目标 × 并行请求不串用」 | existing |
+| 目标 URL 校验 | 拒绝 userinfo/hash/非 http(s) 且不连接代理 | `CMP-gateway` | 同上 | `TC-CLT-PROXY-22` | 「拒绝 userinfo/hash/非 http(s) 且不连接代理」 | existing |
+| 明文 HTTP 边界 | 407 认证失败、403/502 透传、非法/关闭/超时 Abort | `CMP-gateway` | 同上 | `TC-CLT-PROXY-32` | 「明文 HTTP：407 认证失败、403/502 透传、非法/关闭/超时 Abort」 | existing |
+| 直连缺省 | 未配置与 `proxy=null` 直连不经过代理桩 | `CMP-gateway` | `tests/components/gateway/proxy-transport.test.ts` | `TC-CLT-PROXY-23` | 「未配置与 proxy=null 直连不经过代理桩」 | existing |
+| 出站覆盖 | 两类协议覆盖 7 类请求与全部 `HttpTransport` 方法 | `CMP-gateway` | 同上 | `TC-CLT-PROXY-24` | 「两类协议覆盖 7 类请求与全部 HttpTransport 方法」 | existing |
+| 注入优先级 | `fetchImpl` 优先于代理且不创建代理连接，调用形态保持 | `CMP-gateway` | 同上 | `TC-CLT-PROXY-25` | 「fetchImpl 优先于代理且不创建代理连接，调用形态保持」 | existing |
+| CA 注入 seam | 两类协议 + `proxyFetchFactory` 注入测试 CA 成功 | `CMP-gateway` | 同上 | `TC-CLT-PROXY-26` | 「两类协议 + proxyFetchFactory 注入测试 CA 成功」 | existing |
+| 失败不回退 | 代理失败映射 `GatewayError` 且不回退直连（目标桩请求数 0） | `CMP-gateway` | 同上 | `TC-CLT-PROXY-27` | 「代理失败映射 GatewayError 且不回退直连（stub 目标请求数 0）」 | existing |
+| 映射/重试/terminal | `ProxyTransportError` 模板、`transportError`、`retryable`/`terminal`/`withRetry` | `CMP-gateway` | 同上 | `TC-CLT-PROXY-28` | 「ProxyTransportError 模板、transportError、retryable/terminal 与 withRetry」 | existing |
+| serve 子进程 E2E | 经 SOCKS5/HTTP 代理轮询且 `serve.started` 脱敏 | `CMP-cli` / `CMP-gateway` | `tests/scenarios/serve-proxy.test.ts` | `TC-CLT-PROXY-29` | 「子进程 serve 经 SOCKS5/HTTP 代理轮询且 serve.started 脱敏」 | existing |
+| 认证失败退出 | 代理认证失败 terminal 退出 3 且不静默回退直连 | `CMP-cli` / `CMP-gateway` | 同上 | `TC-CLT-PROXY-30` | 「代理认证失败 terminal 退出 3 且不静默回退直连」 | existing |
+
+执行证据（2026-12-31 T2，详见 `task-spaces/20261231-050706/T2-result.md` §6）：`bun test tests/components/cli/proxy-config.test.ts tests/components/gateway/proxy-fetch.test.ts tests/components/gateway/proxy-transport.test.ts tests/scenarios/serve-proxy.test.ts` 退出 0，**31 pass / 0 fail**；`bun run typecheck`、`bun run docs:check`、`bun run quality:gate` 退出 0；`bun test` 退出 1，410 pass / 8 fail 且 8 项与改动前环境基线一致（7 项本机缺 `zip`、1 项缺 `AF_LLM_BASE_URL`）。测试桩 `tests/support/proxy-stubs.ts` 与 `tests/fixtures/proxy/`（自签证书仅测试用途，README 注明生成方式）仅使用回环临时端口与占位凭据，不含真实代理/凭据；`dev-worktree/env/client.toml` 保持无代理，`.env.example` 未新增代理环境变量。

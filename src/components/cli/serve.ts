@@ -57,6 +57,7 @@ export class ServeRunner {
     const removed = await signals.cleanup(config.signal.retentionDays).catch(() => 0);
     if (removed > 0) logger.log({ level: "info", event: "signal.cleanup", msg: `removed=${removed}` });
     logInsecureHttpWarning(logger, config);
+    const proxy = config.scheduler.proxy;
     logger.log({
       level: "info",
       event: "serve.started",
@@ -64,6 +65,10 @@ export class ServeRunner {
         maxConcurrent: config.capacity.maxConcurrent,
         settled: this.#ctx.finished.size,
         schedulerUrl: config.scheduler.url,
+        schedulerProxy:
+          proxy === null
+            ? null
+            : { type: proxy.type, host: proxy.host, port: proxy.port, auth: proxy.username !== null && proxy.password !== null },
         clientId: config.scheduler.clientId,
         stateRoot: config.state.root,
         dshHome: config.acp.dshHome,

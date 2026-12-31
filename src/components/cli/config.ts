@@ -59,6 +59,14 @@ export type AppConfig = Readonly<{
     allowInsecureHttp: boolean;
     /** 派生：当前调度器 URL 为非 loopback `http://`（仅在此时明文 HTTP 告警生效）。 */
     insecureHttp: boolean;
+    /** 与调度器通信的出站代理（`[scheduler.proxy]`）；`null` 表示直连。 */
+    proxy: Readonly<{
+      type: "socks5" | "http";
+      host: string;
+      port: number;
+      username: string | null;
+      password: string | null;
+    }> | null;
     protocolVersion: string;
   }>;
 }>;

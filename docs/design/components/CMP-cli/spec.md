@@ -3,7 +3,7 @@ layer: design
 module: execution-plane
 component: CMP-cli
 status: active
-updated: 2026-12-29
+updated: 2026-12-31
 ---
 
 # CMP-cli 组件规格
@@ -90,6 +90,7 @@ type AppConfig = Readonly<{
 | `[scheduler]` | `client_id` | string，1–64 个不含空白/控制字符的稳定值 | 本机 `hostname()` | `AF_CLIENT_ID` > 配置 > `hostname()` |
 | `[scheduler]` | `allow_unauthenticated` | boolean，默认 `false` | `false` | 仅配置 |
 | `[scheduler]` | `allow_insecure_http` | boolean，默认 `false`（受控内网显式开启非 loopback HTTP；不豁免 token） | `false` | 仅配置 |
+| `[scheduler.proxy]` | 可选表：`enabled`/`type`/`host`/`port`/`username`/`password`（见下方「调度器代理」） | 代理对象或 `null`（直连） | 缺省/`enabled = false`/空表直连 | 仅配置（无 `AF_*` 代理覆盖；不读 `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY`） |
 
 开发期自报身份（`[scheduler].client_id`，2026-11-12）：
 
@@ -100,7 +101,7 @@ type AppConfig = Readonly<{
 - `allow_unauthenticated = true` 时放开「非 loopback + 无 token」校验，改由 `X-Client-Id` 自报身份；默认 `false`（生产回补时保持关闭，不改代码）。
 - 客户端不持久化服务端回写的身份；`clientId`/token 的权威仍在服务端。
 
-优先级（高 → 低）：**CLI flag > 环境变量（`DSH_HOME`、`AF_SCHEDULER_URL`、`AF_SCHEDULER_TOKEN`、`AF_CLIENT_ID`）> `<runDir>/.config` > 默认值**；env 覆盖同样走 token/loopback 校验，不能绕过安全规则。`capacity.max_concurrent` 只能来自配置，不提供 flag（`AH-01`）。
+优先级（高 → 低）：**CLI flag > 环境变量（`DSH_HOME`、`AF_SCHEDULER_URL`、`AF_SCHEDULER_TOKEN`、`AF_CLIENT_ID`）> `<runDir>/.config` > 默认值**；env 覆盖同样走 token/loopback 校验，不能绕过安全规则。`capacity.max_concurrent` 只能来自配置，不提供 flag（`AH-01`）。`[scheduler.proxy]` 仅来自配置文件（无 `AF_*`/环境变量覆盖，不读取代理环境变量），`[scheduler].url` 为空时仍解析并校验该表（非法即退出 2）。
 
 `stateRoot` 默认选 `<runDir>/.agent-flow-client`：与 `REQ-0001` 的 `AF_DSH_HOME` 同一基准，不引入平台状态目录。运行目录不可写时**不静默回退**：退出 4（`state_root_unwritable`），提示用 `--state-root` 覆盖；`doctor` 报生效值。这是 `AH-02` 的收口。
 
@@ -328,3 +329,39 @@ config → observability → store → workspace → assets → runtime → gate
 - **观测面一致性**：不改 `observability-config.ts` 既有语义——非 loopback `bind` 无 token 仍 `observability_insecure` 退出 2；`[observability.http].token` 空回退 `[scheduler].token`；`advertise_url` 默认 loopback、只校验 http(s)；`workspace_files_enabled=true` 需要 `enabled=true`。跨节点时观测面 `bind` 非 loopback 且复用 `[scheduler].token`，编排回调带该 Harness token。
 - **兼容性**：loopback `http://`、任意 `https://`、`allow_unauthenticated` 默认/显式行为、`scheduler_token_missing`/`scheduler_insecure_url` 错误码、`observability_insecure` 与既有测试语义保持不变；不新增依赖/命令/网络调用；`run` 不连调度器，无需启动告警但配置校验相同。
 - **验证映射**：新增 `TC-CLT-HTTP-1`–`10`（见 [`test-matrix.md`](../../test-matrix.md) §9）；`tests/components/cli/config.test.ts` 覆盖默认拒绝、显式开启+token 与字段/归一化、开启无 token 仍拒绝与 `allow_unauthenticated` 放行、非法值、`AF_SCHEDULER_URL`、loopback/HTTPS/未配置 url 回归、观测面组合；`tests/components/cli/commands.test.ts` 覆盖 `serve` 告警与 `doctor` warn/pass/退出码。
+
+## 调度器代理（REQ-0114，2026-12-31）
+
+用于让 client 与调度器之间的出站 HTTP 请求可选经 **SOCKS5** 或 **HTTP 代理**（含可选用户名/口令认证），默认或显式关闭时保持直连与既有 `fetch` 路径。约定见根 [`REQ-0114`](../../../../../docs/requirements/REQ-0114-client-harness-proxy-support.md)、跨项目用例 [`WS-TC-0128`](../../../../../docs/test_matrix/WS-TC-0128-client-harness-proxy-support.md)；传输与错误细节见 [`CMP-gateway`](../CMP-gateway/spec.md)「代理传输」节。
+
+- **配置结构**：`[scheduler.proxy]` 表允许且仅允许 6 个大小写敏感键：`enabled`、`type`、`host`、`port`、`username`、`password`。不支持 URL 简写/别名（`[scheduler.proxy]` 非表如 `proxy = "..."`、或表内出现 `url = ...` 均按非法配置拒绝，不静默直连）。
+- **默认/关闭语义**：表不存在 → `proxy = null`（直连）；`enabled` 存在时必须为 boolean，`enabled = false` → 显式关闭（不校验其余连接字段，`proxy = null`，仍先拒绝未知键）；`enabled` 缺省/`true` 且 `type/host/port/username/password` 均未出现（空表或仅 `enabled = true`）→ `proxy = null`；任一连接键出现则按完整代理校验（`type/host/port` 必填）。
+- **字段规则**：
+  - `type`：严格字符串 `socks5` 或 `http`（大小写敏感）。
+  - `host`：字符串 1–255 字符，不含空白/控制字符（0x00–0x1f、0x7f）与 `/ \ @ ? # [ ]`；含 `:` 必须是合法 IPv6 裸字面量（如 `::1`，不带方括号）；不做 DNS 解析、不强制小写，保留原字符串。
+  - `port`：TOML number 且 `Number.isInteger`，1–65535；字符串/浮点/越界均拒绝。
+  - `username`/`password`：字符串；未出现或 `""` 视为未配置；非空时按 UTF-8 字节 1–255 且不含控制字符（不 trim，保留空白字符）；两者必须同时非空或同时为空/缺省。
+- **生效配置与来源**：`AppConfig["scheduler"].proxy` 为 `Readonly<{ type: "socks5" | "http"; host: string; port: number; username: string | null; password: string | null }> | null`，代理对象随配置一起 `Object.freeze`。仅配置文件为来源；不提供 `AF_*` 代理覆盖，不读取 `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY`；既有 `AF_SCHEDULER_URL`/`AF_SCHEDULER_TOKEN`/`AF_CLIENT_ID` 语义不变。`resolveScheduler` 无论 `[scheduler].url` 是否配置都会解析并校验 `[scheduler.proxy]`（非法即退出 2）。
+- **错误码/文案/退出码**：所有配置错误为 `ConfigError("config_invalid", message, 2)`；`main.ts` 输出 `配置错误（config_invalid）：<message>` 并退出 2；消息不包含用户名/口令值。精确消息（含 host 文案中的两个反斜杠字符，与实际实现及 `TC-CLT-PROXY-7` 一致）：
+
+| 触发 | 精确 message |
+|---|---|
+| proxy 非表 | `[scheduler.proxy] 必须是表` |
+| 未知键 `<key>` | `[scheduler.proxy] 不支持字段 <key>` |
+| `enabled` 非布尔 | `[scheduler.proxy].enabled 必须是布尔值` |
+| `type` 缺失/非法/非字符串 | `[scheduler.proxy].type 只能是 socks5 或 http` |
+| `host` 缺失/非字符串/非法 | `[scheduler.proxy].host 必须是 1–255 个字符的主机名或 IP，且不能含空白、控制字符或 / \\ @ ? # [ ]` |
+| `port` 缺失/非整数/越界 | `[scheduler.proxy].port 必须是 1..65535 的整数` |
+| `username` 非字符串 | `[scheduler.proxy].username 必须是字符串` |
+| `password` 非字符串 | `[scheduler.proxy].password 必须是字符串` |
+| `username` 非空但超长/含控制字符 | `[scheduler.proxy].username 必须是 1–255 字节且不含控制字符` |
+| `password` 非空但超长/含控制字符 | `[scheduler.proxy].password 必须是 1–255 字节且不含控制字符` |
+| username/password 只有一边非空 | `[scheduler.proxy] 的 username 与 password 必须同时配置或同时留空` |
+
+- **`doctor`/启动日志/脱敏**：
+  - `doctor` 新增检查 `scheduler.proxy`（标题 `调度器代理`，`status` 恒 `pass`、无 remediation、不做网络探测）：`null` 为 `未配置（直连）`；有代理为 `{type} {host}:{port}（无认证）` 或 `{type} {host}:{port}（已配置认证）`，不输出用户名/口令；`doctor --json` 含同一检查项。
+  - 人性化输出 `生效配置：...` 行末尾追加 `proxy=<同上 detail>`。
+  - `serve.started` 的 `msg` JSON 新增 `schedulerProxy: null | { type, host, port, auth: boolean }`（`auth = username !== null && password !== null`，不含用户名/口令）；`scripts/serve-bg.ts` 保持只输出 `schedulerUrl`，不泄露代理凭据。
+  - `ProxyTransportError`/`GatewayError`/`poll.failed` 等只含脱敏的 `type host:port` 与 stage/detail，不含用户名/口令/`Proxy-Authorization`。
+- **覆盖与不覆盖**：经 `HttpTransport` 覆盖 `HttpScheduler` 的全部 7 类出站请求（`POST /poll`、`GET /runs/{id}/inputs`、`GET {downloadPath}`、`POST /tasks/{taskId}/result`、`GET /skill-packages/{packageId}`、`POST /tasks/{taskId}/session-log?attempt=n`、`POST /runs/{runId}/archive`）；不覆盖 `run` 模式（`LocalScheduler` 无调度器网络，仍校验配置）、`doctor`（无网络）、观测面入站 HTTP/SSE、本地 ACP/DSH 子进程 stdio、DSH 模型端点、`assets` 本地缓存、`scripts/mock-scheduler.ts`、`scripts/serve-bg.ts` 进程托管与 `src/mcp/signal-server.ts`。
+- **验证映射**：`TC-CLT-PROXY-1`–`12` 见 [`test-matrix.md`](../../test-matrix.md) §11 与 `tests/components/cli/proxy-config.test.ts`（默认/关闭、正反例、优先级与 env 边界、`doctor`/CLI/脱敏）；`TC-CLT-PROXY-29`/`30` 见 `tests/scenarios/serve-proxy.test.ts`；示例配置（仅占位符）见仓库根 `README.md`。

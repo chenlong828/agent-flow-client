@@ -1,4 +1,5 @@
 import { GatewayError, mapHttpError, transportError } from "./errors.ts";
+import { createProxyFetch, type ProxyFetch, type SchedulerProxyConfig } from "./proxy-fetch.ts";
 
 export type TransportOptions = {
   baseUrl: string;
@@ -10,7 +11,16 @@ export type TransportOptions = {
   /** 观测面 URL（`X-Observability-Url`）；仅 enabled 时设置。 */
   observabilityUrl?: string | null;
   fetchImpl?: typeof fetch;
+  /** 调度器代理配置；未配置为 `null`/缺省时保持原直连路径。 */
+  proxy?: SchedulerProxyConfig | null;
+  /** 测试注入的代理 fetcher 工厂；生产组合根不传，缺省使用 `createProxyFetch(proxy)`。 */
+  proxyFetchFactory?: (proxy: SchedulerProxyConfig) => ProxyFetch;
 };
+
+type TransportFetch = (
+  url: string,
+  init: { method: "GET" | "POST"; headers: Record<string, string>; body?: string | Uint8Array; signal: AbortSignal },
+) => Promise<Response>;
 
 export type HttpResult = {
   status: number;
@@ -25,9 +35,35 @@ const PROTOCOL_VERSION = "3";
 /** HTTP 传输（CMP-gateway）：公共头、超时、错误归一；不重试。 */
 export class HttpTransport {
   readonly #options: TransportOptions;
+  #proxyFetcher: ProxyFetch | undefined;
 
   constructor(options: TransportOptions) {
     this.#options = options;
+  }
+
+  /**
+   * 网络选择优先级（T1 §4.2.3）：`fetchImpl`（整层网络替换，不应用代理）>
+   * 已配置代理（`proxyFetchFactory`/`createProxyFetch`）> 原生直连 `fetch`。
+   */
+  #fetcher(): TransportFetch {
+    const options = this.#options;
+    const fetchImpl = options.fetchImpl;
+    if (fetchImpl !== undefined) {
+      return (url, init) => fetchImpl(url, { method: init.method, headers: init.headers, body: init.body as BodyInit, signal: init.signal });
+    }
+    const proxy = options.proxy ?? null;
+    if (proxy !== null) {
+      const existing = this.#proxyFetcher;
+      let fetcher: ProxyFetch;
+      if (existing !== undefined) {
+        fetcher = existing;
+      } else {
+        fetcher = options.proxyFetchFactory !== undefined ? options.proxyFetchFactory(proxy) : createProxyFetch(proxy);
+        this.#proxyFetcher = fetcher;
+      }
+      return (url, init) => fetcher(url, init);
+    }
+    return (url, init) => fetch(url, { method: init.method, headers: init.headers, body: init.body as BodyInit, signal: init.signal });
   }
 
   async post(path: string, body: unknown, timeoutMs: number, headers: Record<string, string> = {}): Promise<HttpResult> {
@@ -88,10 +124,10 @@ export class HttpTransport {
     }, timeoutMs);
 
     try {
-      const response = await (this.#options.fetchImpl ?? fetch)(url, {
+      const response = await this.#fetcher()(url, {
         method,
         headers,
-        body: payload as BodyInit,
+        body: payload,
         signal: controller.signal,
       });
       if (binary && response.status === 304) return { status: 304, body: null, bytes: null };

@@ -4,6 +4,7 @@ import { ConfigError, loadConfig, type AppConfig, type ConfigFlags } from "./con
 import { resolveRunDir } from "./run-dir.ts";
 import { ExitCode } from "./exit-codes.ts";
 import { collectDoctorChecks } from "./doctor-checks.ts";
+import { schedulerProxyDetail } from "./scheduler.ts";
 import { render, collect, exitCode } from "../observability/doctor.ts";
 import { loadLocalRequest, RequestError } from "./request.ts";
 import { runOnce } from "./run.ts";
@@ -80,7 +81,7 @@ async function doctorCommand(args: ParsedArgs, config: AppConfig, deps: CliDeps)
   });
   const report = collect(checks);
   deps.io.out(
-    `生效配置：runDir=${config.runDir} DSH_HOME=${config.acp.dshHome}（${config.acp.dshHomeSource}）state.root=${config.state.root}（${config.state.source}）permission=${config.acp.permission} client_id=${config.scheduler.clientId}（${config.scheduler.clientIdSource}）`,
+    `生效配置：runDir=${config.runDir} DSH_HOME=${config.acp.dshHome}（${config.acp.dshHomeSource}）state.root=${config.state.root}（${config.state.source}）permission=${config.acp.permission} client_id=${config.scheduler.clientId}（${config.scheduler.clientIdSource}） proxy=${schedulerProxyDetail(config.scheduler.proxy)}`,
   );
   deps.io.out(render(report, args.flags["--json"] === true ? "json" : "human"));
   return exitCode(report);

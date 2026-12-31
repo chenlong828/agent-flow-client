@@ -1,13 +1,10 @@
-import { statSync } from "node:fs";
+import { constants, statSync } from "node:fs";
 import { spawn } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { access } from "node:fs/promises";
-import { constants } from "node:fs";
+import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { homedir } from "node:os";
-import type { AppConfig } from "./config.ts";
-import { isUserDshPath } from "./config.ts";
+import { isUserDshPath, type AppConfig } from "./config.ts";
+import { schedulerProxyDetail } from "./scheduler.ts";
 import { isValidClientId } from "./client-identity.ts";
 import type { CheckResult } from "../observability/doctor.ts";
 import { resolveDshCommand, dshCommandExists, probeDshVersion } from "../runtime/dsh.ts";
@@ -117,6 +114,12 @@ function schedulerChecks(config: AppConfig): CheckResult[] {
         };
   return [
     insecureHttpCheck,
+    {
+      id: "scheduler.proxy",
+      title: "调度器代理",
+      status: "pass",
+      detail: schedulerProxyDetail(scheduler.proxy),
+    },
     {
       id: "scheduler.client_id",
       title: "调度器客户端身份",

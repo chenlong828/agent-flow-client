@@ -164,6 +164,7 @@ export async function composeForServe(
     clientId: config.scheduler.clientId,
     clientAddress: config.scheduler.clientAddress,
     ...(setup.advertiseUrl === undefined ? {} : { observabilityUrl: setup.advertiseUrl }),
+    proxy: config.scheduler.proxy,
   });
   const gateway = new HttpScheduler({
     transport,

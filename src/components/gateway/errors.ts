@@ -1,3 +1,5 @@
+import { ProxyTransportError } from "./proxy-fetch.ts";
+
 export type GatewayErrorCode =
   | "unsupported_protocol"
   | "unauthorized"
@@ -11,9 +13,18 @@ export type GatewayErrorCode =
   | "payload_too_large"
   | "unreachable"
   | "timeout"
-  | "protocol_error";
+  | "protocol_error"
+  | "proxy_unreachable"
+  | "proxy_auth_failed"
+  | "proxy_connect_failed"
+  | "proxy_protocol_error";
 
-const RETRYABLE: readonly GatewayErrorCode[] = ["unreachable", "timeout"];
+const RETRYABLE: readonly GatewayErrorCode[] = [
+  "unreachable",
+  "timeout",
+  "proxy_unreachable",
+  "proxy_connect_failed",
+];
 
 export class GatewayError extends Error {
   readonly code: GatewayErrorCode;
@@ -32,7 +43,7 @@ export class GatewayError extends Error {
 
   /** 凭据失效或协议不匹配：停止领取并退出（非 0）。 */
   get terminal(): boolean {
-    return this.code === "unauthorized" || this.code === "unsupported_protocol";
+    return this.code === "unauthorized" || this.code === "unsupported_protocol" || this.code === "proxy_auth_failed";
   }
 
   /** 需要先补传日志再重试结果（`P-02` 前置未满足）。 */
@@ -79,11 +90,12 @@ export function mapHttpError(status: number, body: unknown, path: string): Gatew
   return new GatewayError(code, message, { status });
 }
 
-/** 传输层失败（连接/DNS/TLS/解析/超时）归一为稳定端口错误。 */
+/** 传输层失败（连接/DNS/TLS/解析/超时/代理）归一为稳定端口错误。 */
 export function transportError(error: unknown, timedOut: boolean): GatewayError {
   if (error instanceof GatewayError) return error;
   if (timedOut) return new GatewayError("timeout", "请求超时");
   const name = (error as { name?: unknown }).name;
   if (name === "AbortError" || name === "TimeoutError") return new GatewayError("timeout", "请求超时");
+  if (error instanceof ProxyTransportError) return new GatewayError(error.stage, error.message);
   return new GatewayError("unreachable", `调度器不可达：${(error as Error).message}`);
 }

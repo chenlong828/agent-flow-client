@@ -2,7 +2,7 @@
 layer: design
 module: execution-plane
 status: designed
-updated: 2026-12-29
+updated: 2026-12-31
 flow: FLOW-CONFIG-001
 scenario: SCN-0002
 domain: 执行面
@@ -61,10 +61,10 @@ tests:
 
 1. **读取**：CLI 参数、环境变量与 `<runDir>/.config`。
 2. **合并**：优先级为 CLI 参数 > 环境变量 > `.config` > 默认值；相对路径以 `<runDir>` 为基准，不做 `~` 展开。
-3. **校验**：检查 TOML 语法、类型、取值范围与安全约束（如 `DSH_HOME` 不得指向 `~/.dsh`、非 loopback 观测地址必须有 token、非 loopback `http://` 默认拒绝且仅显式 `[scheduler].allow_insecure_http = true` 允许且不豁免 token、未知键忽略）。非法即失败，不回退默认。
+3. **校验**：检查 TOML 语法、类型、取值范围与安全约束（如 `DSH_HOME` 不得指向 `~/.dsh`、非 loopback 观测地址必须有 token、非 loopback `http://` 默认拒绝且仅显式 `[scheduler].allow_insecure_http = true` 允许且不豁免 token、可选 `[scheduler.proxy]` 按 `socks5`/`http` 结构化字段严格校验且未知键不忽略、其余未知键忽略）。非法即失败，不回退默认。
 4. **冻结**：启动时生成生效配置快照；运行期修改 `.config` 不切换。
 5. **准备目录**：确认 `DSH_HOME`、`stateRoot` 等目录可写；不创建 session。
-6. **自检**：`doctor` 检查运行目录、`DSH_HOME` 来源与可写性、`state.root`、DSH 入口与版本、模型凭据、调度器地址与身份（含 `scheduler.insecure_http` 明文 HTTP 告警/状态）、信号目录与 server；传入 `--workspace` 时再检查容器布局、子模块、项目根与可写性；同时报告残留 session 与孤儿记录。
+6. **自检**：`doctor` 检查运行目录、`DSH_HOME` 来源与可写性、`state.root`、DSH 入口与版本、模型凭据、调度器地址与身份（含 `scheduler.insecure_http` 明文 HTTP 告警/状态与 `scheduler.proxy` 脱敏代理状态：`未配置（直连）` 或 `{type} {host}:{port}（无认证/已配置认证）`）、信号目录与 server；传入 `--workspace` 时再检查容器布局、子模块、项目根与可写性；同时报告残留 session 与孤儿记录。
 7. **输出**：生效配置（脱敏）、来源、检查项与结论；`doctor --json` 只输出结构化报告。
 8. **失败**：配置错误退出 2，凭据或版本问题退出 3，DSH/状态问题退出 4，工作区或资产问题退出 5，调度器问题退出 6；不静默回退，不启动执行。
 
@@ -115,8 +115,22 @@ UC 到测试文件的完整映射见 [`test-matrix.md`](../../../../test-matrix.
 | doctor 告警 | `TC-CLT-HTTP-9` | `doctor` 输出 `[WARN] scheduler.insecure_http`，退出码 0、JSON `status=warn`、不含 token |
 | doctor pass | `TC-CLT-HTTP-10` | 未开启或开关开启但沿用 HTTPS/loopback 时为 `[PASS]` |
 
+调度器代理补充映射（`REQ-0114`，编号与完整断言见 [`test-matrix.md`](../../../../test-matrix.md) §11 与根 [`WS-TC-0128`](../../../../../../../docs/test_matrix/WS-TC-0128-client-harness-proxy-support.md)；规格见 [`CMP-cli`](../../../../components/CMP-cli/spec.md)「调度器代理」与 [`CMP-gateway`](../../../../components/CMP-gateway/spec.md)「代理传输」）：
+
+| 项 | 测试 ID | 断言摘要 |
+|---|---|---|
+| 配置默认/关闭 | `TC-CLT-PROXY-1` | 无表/空表/仅 `enabled=true`/`enabled=false` 均直连，`scheduler.proxy=null` |
+| 配置解析与冻结 | `TC-CLT-PROXY-2` | `socks5`/`http`、认证、域名/IPv4/IPv6、空白口令保留、对象冻结 |
+| 无 url 校验 | `TC-CLT-PROXY-3` / `10` | `scheduler.url` 为空仍解析合法代理；非法仍 `config_invalid`/退出 2 |
+| 环境变量边界 | `TC-CLT-PROXY-4` | 不读 `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY`，无 `AF_*` 代理覆盖 |
+| 结构/字段正反例 | `TC-CLT-PROXY-5`–`9` | 非表/未知键/`enabled` 非布尔；`type`/`host`/`port`/凭据类型、长度、控制字符、配对精确拒绝且不泄露凭据 |
+| `doctor`/脱敏 | `TC-CLT-PROXY-11` / `12` | `scheduler.proxy` 检查项、生效配置行 `proxy=...`、JSON 同项；启动前错误不泄露用户名/口令 |
+| 两类代理传输 | `TC-CLT-PROXY-13`–`22`、`32` | SOCKS5/HTTP × http/https、认证、CONNECT/绝对 URI、TLS/SNI/CA、错误分类与脱敏、Abort/超时、2 MiB/流、并发、目标 URL 校验、明文 HTTP 403/502 边界 |
+| 出站覆盖/注入/错误 | `TC-CLT-PROXY-23`–`28` | 未配置/`proxy=null` 直连；7 类请求全覆盖；`fetchImpl` 优先；`proxyFetchFactory` CA；失败映射且目标请求数 0 不回退；模板/`retryable`/`terminal`/`withRetry` |
+| `serve` 端到端 | `TC-CLT-PROXY-29` / `30` | 子进程经两类代理轮询且 `serve.started` 脱敏；认证失败退出 3 且目标请求数 0 |
+
 ## 6. 覆盖范围
 
-配置加载、优先级、校验、冻结与 `doctor` 的可判定结论；`--workspace` 的容器诊断；开发期自报身份的取值与来源；受控内网 HTTP 开关解析/校验/告警/`doctor` 检查与跨节点配置组合（`REQ-0107`，测试映射 `TC-CLT-HTTP-1`–`10`）。
+配置加载、优先级、校验、冻结与 `doctor` 的可判定结论；`--workspace` 的容器诊断；开发期自报身份的取值与来源；受控内网 HTTP 开关解析/校验/告警/`doctor` 检查与跨节点配置组合（`REQ-0107`，测试映射 `TC-CLT-HTTP-1`–`10`）；可选 `[scheduler.proxy]` 配置解析/校验/直连缺省/`doctor` 与启动摘要脱敏（`REQ-0114`，测试映射 `TC-CLT-PROXY-1`–`12`，出站传输与 `serve` 端到端见 `test-matrix.md` §11）。
 
-不覆盖：热加载、多实例 home 派生与回收（OQ-009）、凭据签发、安装打包、界面。
+不覆盖：热加载、多实例 home 派生与回收（OQ-009）、凭据签发、安装打包、界面、代理出站传输细节（由 `CMP-gateway` 代理传输专项与 `serve-proxy` 场景测试覆盖）。

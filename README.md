@@ -63,6 +63,15 @@ url = "https://scheduler.example.com"
 client_id = "local-01"          # 跨重启稳定；也可用 AF_CLIENT_ID 覆盖
 # allow_insecure_http = true    # 仅在受控内网使用非 loopback http:// 时显式开启；默认 false，不豁免 token
 
+# 可选：与调度器通信的出站请求经 SOCKS5 或 HTTP 代理（不配置/enabled=false 均直连；仅配置文件，无环境变量覆盖）
+# [scheduler.proxy]
+# type = "socks5"               # socks5 | http
+# host = "127.0.0.1"            # IP（IPv6 写裸地址如 ::1）或域名
+# port = 1080
+# username = "demo-user"        # 可选：与 password 同时配置或同时留空
+# password = "<password>"       # 仅占位符；真实口令只写入受控本机配置，不要提交到仓库
+# enabled = false               # 可选：显式关闭（保持直连）
+
 [acp]
 permission = "deny"             # ACP 权限请求默认拒绝，按需设为 allow
 
@@ -80,7 +89,7 @@ bun run src/cli.ts doctor --workspace /path/to/workspace
 bun run src/cli.ts serve
 ```
 
-工作区仓储、`.git` 与 task-space 由准备阶段提供，client 不 clone、不检出、不执行 git 命令。调度器地址与身份校验：生产环境使用 HTTPS + Bearer token；受控内网多机部署如需使用非 loopback `http://`，必须在配置中显式设 `[scheduler].allow_insecure_http = true`（默认 `false`，否则非 loopback HTTP 仍按 `scheduler_insecure_url` 退出 2；开启后仍需 token，`serve` 启动与 `doctor` 会输出受控内网明文告警）；开发期调度器关闭鉴权时，可使用稳定的 `client_id` 自报身份。不要把真实地址、token 或密钥提交到本仓库。跨节点内网拓扑、凭据登记/轮换与实机接入步骤见工作区部署文档 [`cross-node-intranet.md`](../docs/design/deployments/cross-node-intranet.md)。
+工作区仓储、`.git` 与 task-space 由准备阶段提供，client 不 clone、不检出、不执行 git 命令。调度器地址与身份校验：生产环境使用 HTTPS + Bearer token；受控内网多机部署如需使用非 loopback `http://`，必须在配置中显式设 `[scheduler].allow_insecure_http = true`（默认 `false`，否则非 loopback HTTP 仍按 `scheduler_insecure_url` 退出 2；开启后仍需 token，`serve` 启动与 `doctor` 会输出受控内网明文告警）；开发期调度器关闭鉴权时，可使用稳定的 `client_id` 自报身份。可选代理配置见上例 `[scheduler.proxy]`：支持 SOCKS5 与 HTTP 代理（含可选认证），未配置或 `enabled = false` 直连，配置非法按 `config_invalid` 退出 2，代理失败不回退直连；`doctor` 的 `scheduler.proxy` 与启动日志只显示脱敏摘要（不输出用户名/口令）。不要把真实地址、token、代理凭据或密钥提交到本仓库；详细口径见 [`CMP-cli`](docs/design/components/CMP-cli/spec.md) 与 [`CMP-gateway`](docs/design/components/CMP-gateway/spec.md)。跨节点内网拓扑、凭据登记/轮换与实机接入步骤见工作区部署文档 [`cross-node-intranet.md`](../docs/design/deployments/cross-node-intranet.md)。
 
 ## 观测与文件访问
 
