@@ -4,6 +4,7 @@ import { gzipSync } from "node:zlib";
 import { GatewayError } from "../gateway/errors.ts";
 import { ExitCode } from "./exit-codes.ts";
 import { MAX_UNREACHABLE, POLL_FLOOR_MS, buildPollRequest, delay, stop, type ServeContext } from "./serve-context.ts";
+import { promptForTask } from "../executor/resume-prompt.ts";
 import type { PollResponse, TaskRequest, TaskResult } from "../executor/types.ts";
 
 const MAX_PROMPT_BYTES = 1048576;
@@ -90,7 +91,11 @@ function launchTask(ctx: ServeContext, task: TaskRequest): void {
 }
 
 async function runTask(ctx: ServeContext, task: TaskRequest): Promise<TaskResult> {
-  if (Buffer.byteLength(task.prompt, "utf8") > MAX_PROMPT_BYTES) {
+  const finalPrompt = promptForTask(task);
+  if (
+    Buffer.byteLength(task.prompt, "utf8") > MAX_PROMPT_BYTES ||
+    Buffer.byteLength(finalPrompt, "utf8") > MAX_PROMPT_BYTES
+  ) {
     const result: TaskResult = {
       taskId: task.taskId,
       attempt: task.attempt,

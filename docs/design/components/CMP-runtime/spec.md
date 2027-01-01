@@ -3,14 +3,14 @@ layer: design
 module: execution-plane
 component: CMP-runtime
 status: active
-updated: 2026-12-29
+updated: 2027-01-01
 ---
 
 # CMP-runtime 组件规格
 
 > 状态：`active`（executor contract v2，2026-11-10）。实例进程、profile 补丁、多 session 并发、prompt/update/permission、超时与 idle 看门狗已实现；单任务超时只关自己的 session，同实例无其它 session 时才回收进程组。
 >
-> 上游：`docs/design/architecture.md` §2、§5、§8、§10；`SCN-0001` UC-07/09/11/13/16/17/31；`REQ-0002` R-03/R-06/R-10；ACP 预研结论见 `docs/history/works/2026-11-03-dsh-acp-preflight/result.md`。
+> 上游：`docs/design/architecture.md` §2、§5、§8、§10；`SCN-0001` UC-07/09/11/13/16/17/31；外部可续跑分类（`REQ-0115`）：`tests/components/runtime/runtime.test.ts` 经 `tests/fixtures/fake-acp.mjs` 的 `FAKE_ACP_PROMPT_ERROR` / `FAKE_ACP_NEW_SESSION_ERROR` 覆盖 401 信封、结构化 `data`、403/429/5xx/408/网络失败、非法信封与非 `session/prompt` 来源不分类；`REQ-0002` R-03/R-06/R-10；ACP 预研结论见 `docs/history/works/2026-11-03-dsh-acp-preflight/result.md`。
 
 ## 1. 职责与边界
 
@@ -103,6 +103,7 @@ opening ──▶ open ──▶ prompting ──▶ open
 - `usage_update` → 归一为 `usage`；缺失则省略。
 - `session/prompt` 响应 → `stopReason`。
 - JSON-RPC error / 进程退出 → `RuntimeFailure`（`protocol_error` / `prompt_failed` / `process_exited`）；错误对象的 `data` 一并保留（MCP 挂载失败的真实原因在 `data.details`）。
+- **外部可续跑中断分类（`REQ-0115`，2027-01-01）**：仅 `session/prompt` 失败路径调用 `promptFailure(error)`（`src/components/runtime/runtime.ts`），在生成 `RuntimeFailure` 前把 `RuntimeError.message` 与 `RuntimeError.data` 交给 `CMP-result#classifyPromptFailure`（`src/components/result/interrupt.ts`）分类。命中三个外部码之一时 `SessionOutcome.error` 改为 `{code: external_*, class: "runtime", message: 原错误文本（保持不改写、含原 cause JSON 供排障）}`；未命中或字段不合法保持既有 `prompt_failed` / `timeout` / `process_exited` 语义。仅 `session/prompt` 失败进入分类：`session/new`、`session/resume`、进程退出、取消、超时、信号挂载失败、工作区/资产/输入/协议错误与模型正常返回文本均不分类。`RuntimeError.data` 只在运行时读取用于分类，不进入 `TaskResult`、观测面或日志字段。截图式 `-32603: Internal error: turn failed: 401: {…}` 经受限信封解析为 `external_gateway_auth_failed`（JSON-RPC 拼装见 `acp-protocol.ts`）。
 - `session/request_permission` → 由 `PermissionPolicy` 裁决；允许时返回 `allow_once`/`allow_always` 的 `optionId`，拒绝时返回 `cancelled`。
 - `SessionOutcome` 只含控制信息；原始 ACP 事件（`method`/`params`）经 `PromptOptions.onRawEvent` 导出，供 executor 落盘并由 `P-04` 上传（v3，未脱敏）。
 

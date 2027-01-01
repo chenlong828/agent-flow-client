@@ -92,6 +92,8 @@ export type TaskRequest = {
   confirmation?: ResultSignalContract;
   /** 第二场景预留（§5.5，`T-RVM-09`）：续跑已有 session；缺省表示新建。 */
   resumeSessionId?: SessionId;
+  /** v3 加法（REQ-0115）：续跑可选人工提示词；缺省表示默认继续语义。 */
+  resumePrompt?: string;
 };
 
 /** 初始资料图片媒体类型（4 类闭集）。 */

@@ -3,7 +3,7 @@ layer: design
 module: execution-plane
 component: CMP-gateway
 status: active
-updated: 2026-12-31
+updated: 2027-01-01
 ---
 
 # CMP-gateway 组件规格（v3）
@@ -42,6 +42,7 @@ updated: 2026-12-31
 
 1. `poll` 是唯一常驻请求；`running[]`/`finished[]`/`archivedRuns` 原样上报，不做业务判断。
 1a. `parseTask` 读入 `resultSignal` 与 `confirmation`（加法，`C-13`/`C-15`）：只做形状提取（`version`/`kind`/`schema`/`required`），不做语义校验；不合法或缺省时忽略（空对象 `{}` 视为不存在）。`TaskResult.signals` 随 `reportResult` 原样透传，不序列化、不白名单。
+1b. `parseTask` 读入 `resumePrompt`（`REQ-0115`，2027-01-01）：复用 `CMP-executor` 的 `parseResumePromptField`；缺省/空串/纯空白不输出字段（不携带，走默认继续语义）；非字符串抛 `GatewayError("protocol_error", "调度器响应字段非法：resumePrompt")`；trim 后 UTF-8 字节超 16384 抛 `GatewayError("protocol_error", "调度器响应字段非法：resumePrompt 不能超过 16384 字节")`；仅携带归一后的非空字符串，校验不依赖 `resumeSessionId` 是否存在。`cli/request.ts#loadLocalRequest` 使用同一校验口径（非字符串/超长抛 `RequestError`：`resumePrompt 必须是字符串` / `resumePrompt 不能超过 16384 字节`）。`TaskResult.error.code` 外部可续跑三码按普通开放字符串透传，不做白名单拦截。
 2. `reportResult` 不做客户端去重；首份为准由调度器决定；`accepted=false` 由 CLI 丢弃。
 3. 4xx 不重试（`task_not_found` 转 ack false）；仅 5xx/网络类退避。
 4. `downloadPackage` 只在同源 URL 带 token；跨 host 不带。
@@ -73,6 +74,7 @@ updated: 2026-12-31
 | poll | 请求形状、stop/cancelInstances、能力头固定前缀 `run-inputs,run-input-attachments` 与 extraCapabilities 去重/顺序 | `tests/components/gateway/gateway.test.ts` |
 | 初始资料 | `EXE-06/07` 7 类 `mediaType` 严格白名单（未知/空/大小写/带参数/相似前缀/非字符串拒绝）、列表/下载原样返回元数据与字节、附件（md/zip/octet-stream）列表与下载、旧服务端 404 兼容、`downloadPath` 校验 | `tests/components/gateway/gateway.test.ts`、`tests/components/gateway/wire.test.ts`、`tests/scenarios/v3-serve.test.ts` |
 | result | 首份/重复/404 | 同上 |
+| 续跑提示词字段 | wire `resumePrompt` trim/内部换行/空白与缺省省略、无 `resumeSessionId` 仍解析、非字符串固定 `protocol_error` 文案、UTF-8 16384/16385 多字节边界；本地请求同口径与 `RequestError`；`tests/scenarios/resume-prompt.test.ts` 端到端 | `tests/components/gateway/wire.test.ts`、`tests/components/cli/request.test.ts`、`tests/scenarios/resume-prompt.test.ts` |
 | package | 200/304/404 | 同上 |
 | 端到端 | poll 循环、并发、取消、finished | `tests/scenarios/v2-serve.test.ts` |
 | 代理配置/校验 | 默认直连/显式关闭、正反例、优先级/env 边界、`doctor`/启动错误脱敏（`TC-CLT-PROXY-1`–`12`） | `tests/components/cli/proxy-config.test.ts` |

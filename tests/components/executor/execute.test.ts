@@ -5,6 +5,8 @@ import { mkdir, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NodeExecutor } from "../../../src/components/executor/executor.ts";
+import { MAX_RESUME_PROMPT_BYTES, parseResumePromptField, promptForTask } from "../../../src/components/executor/resume-prompt.ts";
+import type { ObservationPort } from "../../../src/components/executor/ports.ts";
 import type { ExecutorRunInput, TaskRequest } from "../../../src/components/executor/types.ts";
 import { WorkspaceError } from "../../../src/components/workspace/errors.ts";
 import { FileWorkspace } from "../../../src/components/workspace/workspace.ts";
@@ -25,7 +27,22 @@ function task(overrides: Partial<TaskRequest> = {}): TaskRequest {
   };
 }
 
-function setup(options: { runInputs?: FakeRunInputs } = {}) {
+class CapturingObservation implements ObservationPort {
+  prompts: Array<{ attemptId: string; sessionId: string; text: string }> = [];
+  async startAttempt(): Promise<string | null> {
+    return "attempt-1";
+  }
+  async session(): Promise<void> {}
+  async prompt(attemptId: string, sessionId: string, text: string): Promise<void> {
+    this.prompts.push({ attemptId, sessionId, text });
+  }
+  async observe(): Promise<void> {}
+  async permission(): Promise<void> {}
+  async settle(): Promise<void> {}
+  async archive(): Promise<void> {}
+}
+
+function setup(options: { runInputs?: FakeRunInputs; observation?: ObservationPort } = {}) {
   const journal = new MemoryJournal();
   const runtime = new FakeRuntime();
   const workspace = new FakeWorkspace();
@@ -41,8 +58,9 @@ function setup(options: { runInputs?: FakeRunInputs } = {}) {
     maxResultBytes: 1024,
     now: () => new Date("2026-11-10T00:00:00.000Z"),
     ...(options.runInputs === undefined ? {} : { runInputs: options.runInputs }),
+    ...(options.observation === undefined ? {} : { observation: options.observation }),
   });
-  return { journal, runtime, assets, workspace, sessionLogs, runInputs: options.runInputs, executor };
+  return { journal, runtime, assets, workspace, sessionLogs, runInputs: options.runInputs, observation: options.observation, executor };
 }
 
 const signal = () => new AbortController().signal;
@@ -119,6 +137,86 @@ describe("v2 任务执行", () => {
   });
 });
 
+
+describe("续跑提示词与最终 prompt（REQ-0115 §5.3）", () => {
+  test("parseResumePromptField：缺省/空/空白/类型/字节上限", () => {
+    expect(parseResumePromptField(undefined)).toEqual({ kind: "absent" });
+    expect(parseResumePromptField("")).toEqual({ kind: "absent" });
+    expect(parseResumePromptField("  \n\t ")).toEqual({ kind: "absent" });
+    expect(parseResumePromptField("  补充\n第二行  ")).toEqual({ kind: "present", value: "补充\n第二行" });
+    for (const bad of [null, 1, true, {}, []]) expect(parseResumePromptField(bad)).toEqual({ kind: "invalid_type" });
+    expect(parseResumePromptField("a".repeat(MAX_RESUME_PROMPT_BYTES))).toEqual({
+      kind: "present",
+      value: "a".repeat(MAX_RESUME_PROMPT_BYTES),
+    });
+    expect(parseResumePromptField("a".repeat(MAX_RESUME_PROMPT_BYTES + 1))).toEqual({ kind: "too_large" });
+    // trim 在前：外围空白不计入字节上限；多字节按 UTF-8 计。
+    expect(parseResumePromptField(`  ${"你".repeat(5461)}a  `)).toEqual({
+      kind: "present",
+      value: `${"你".repeat(5461)}a`,
+    });
+    expect(parseResumePromptField("你".repeat(5462))).toEqual({ kind: "too_large" });
+  });
+
+  test("promptForTask：续跑同一 session 且有非空提示词 → 固定模板（不含专家块/原任务提示词）", () => {
+    const template = [
+      "[agent-flow工作流任务·续跑]",
+      "本次任务执行相关记录的 task-space：/tmp/ws/.agent-flow/task/t-1",
+      "[人工续跑提示]",
+      "继续推进；先检查已有产物",
+    ].join("\n");
+    const finalPrompt = promptForTask(
+      task({
+        taskSpacePath: "/tmp/ws/.agent-flow/task/t-1",
+        prompt: "[专家]\n原任务提示词与初始资料不得重复",
+        resumeSessionId: "s-old",
+        resumePrompt: "继续推进；先检查已有产物",
+      }),
+    );
+    expect(finalPrompt).toBe(template);
+    expect(finalPrompt).not.toContain("[专家]");
+    expect(finalPrompt).not.toContain("原任务提示词");
+    expect(finalPrompt.endsWith("\n")).toBe(false);
+  });
+
+  test("promptForTask：空白提示词、无提示词、无 resumeSessionId 一律原样 task.prompt", () => {
+    const original = "[专家]\n原任务提示词";
+    expect(promptForTask(task({ prompt: original }))).toBe(original);
+    expect(promptForTask(task({ prompt: original, resumeSessionId: "s-old" }))).toBe(original);
+    expect(promptForTask(task({ prompt: original, resumeSessionId: "s-old", resumePrompt: "  \n " }))).toBe(original);
+    expect(promptForTask(task({ prompt: original, resumePrompt: "人工提示" }))).toBe(original);
+  });
+
+  test("executor：续跑同一 session 发送模板 prompt，并记入 observation 实际展示文本", async () => {
+    const observation = new CapturingObservation();
+    const { runtime, executor } = setup({ observation });
+    const template = [
+      "[agent-flow工作流任务·续跑]",
+      "本次任务执行相关记录的 task-space：/tmp/afc-v2-container/.agent-flow/task/task-1",
+      "[人工续跑提示]",
+      "补充要求：只改目标文件",
+    ].join("\n");
+    const result = await executor.executeTask(
+      task({ prompt: "[专家]\n原任务提示词", resumeSessionId: "s-old", resumePrompt: "补充要求：只改目标文件" }),
+      { signal: signal() },
+    );
+    expect(result.status).toBe("succeeded");
+    expect(runtime.resumed).toEqual(["s-old"]);
+    expect(runtime.prompts).toEqual([template]);
+    expect(observation.prompts).toEqual([{ attemptId: "attempt-1", sessionId: "s-old", text: template }]);
+  });
+
+  test("executor：续跑但提示词空白/缺省 → 仍发送原 task.prompt（既有超时/确认续跑回归）", async () => {
+    const { runtime, executor } = setup();
+    await executor.executeTask(task({ prompt: "ANSWER: pass", resumeSessionId: "s-old" }), { signal: signal() });
+    await executor.executeTask(
+      task({ taskId: "task-2", prompt: "ANSWER: keep", resumeSessionId: "s-old", resumePrompt: "   " }),
+      { signal: signal() },
+    );
+    expect(runtime.resumed).toEqual(["s-old", "s-old"]);
+    expect(runtime.prompts).toEqual(["ANSWER: pass", "ANSWER: keep"]);
+  });
+});
 
 describe("初始资料（EXE-06/07）", () => {
   const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");

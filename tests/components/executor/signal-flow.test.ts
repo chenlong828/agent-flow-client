@@ -289,8 +289,32 @@ describe("§5.5 续跑（client 能力预留）", () => {
     const { executor, runtime } = setup();
     await executor.executeTask(task({ resumeSessionId: "s-old" }), { signal: signal() });
     expect(runtime.resumed).toEqual(["s-old"]);
+    expect(runtime.prompts).toEqual(["HELLO"]);
     expect(runtime.calls).toHaveLength(0);
     expect(runtime.resumeCalls[0]?.mcpServers).toEqual(plan.mcpServers);
+  });
+
+  test("续跑提示词：session/resume 后发送固定模板，信号上下文/挂载不受影响", async () => {
+    const { executor, runtime, signal: signals } = setup();
+    const prompt = [
+      "[agent-flow工作流任务·续跑]",
+      "本次任务执行相关记录的 task-space：/tmp/afc-v2-container/.agent-flow/task/task-1",
+      "[人工续跑提示]",
+      "补充说明",
+    ].join("\n");
+    await executor.executeTask(
+      task({
+        prompt: "[专家]\n原任务提示词",
+        resumeSessionId: "s-old",
+        resumePrompt: "补充说明",
+        confirmation: confirmationRequestContract,
+      }),
+      { signal: signal() },
+    );
+    expect(runtime.resumed).toEqual(["s-old"]);
+    expect(runtime.resumeCalls[0]?.mcpServers).toEqual(plan.mcpServers);
+    expect(runtime.prompts).toEqual([prompt]);
+    expect(signals.prepared).toHaveLength(1);
   });
 });
 

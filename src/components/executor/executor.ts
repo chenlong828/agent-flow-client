@@ -24,6 +24,7 @@ import type { TaskRequest, TaskResult, TaskUsage } from "./types.ts";
 import type { TaskSignal } from "../signal/contract.ts";
 import { assemble, classify } from "../result/result.ts";
 import { cancelledOutcome, codeOf } from "./executor-helpers.ts";
+import { promptForTask } from "./resume-prompt.ts";
 import { seedRunInputs } from "./run-inputs.ts";
 
 export type ExecutionContext = {
@@ -266,7 +267,8 @@ export class NodeExecutor {
   }
 
   async #prompt(session: SessionRef, task: TaskRequest, controller: AbortController, attemptId: string | null): Promise<SessionOutcome> {
-    if (attemptId !== null) await this.#options.observation?.prompt(attemptId, session.sessionId, task.prompt).catch(ignore);
+    const prompt = promptForTask(task);
+    if (attemptId !== null) await this.#options.observation?.prompt(attemptId, session.sessionId, prompt).catch(ignore);
     // 原始 ACP 事件按到达顺序落盘为 JSONL；`P-04` 由 CLI 在报结果前上传。
     let appends = Promise.resolve();
     const onRawEvent = (event: { ts: string; method: string; params: unknown }): void => {
@@ -284,7 +286,7 @@ export class NodeExecutor {
       ...(this.#options.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: this.#options.idleTimeoutMs }),
     };
     try {
-      return await this.#options.runtime.prompt(session, task.prompt, options);
+      return await this.#options.runtime.prompt(session, prompt, options);
     } finally {
       await appends;
     }

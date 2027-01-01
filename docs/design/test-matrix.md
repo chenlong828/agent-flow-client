@@ -2,7 +2,7 @@
 layer: design
 module: global
 status: current
-updated: 2026-12-31
+updated: 2027-01-01
 ---
 
 # 场景 UC → 测试矩阵（executor contract v3）
@@ -214,3 +214,19 @@ updated: 2026-12-31
 | 认证失败退出 | 代理认证失败 terminal 退出 3 且不静默回退直连 | `CMP-cli` / `CMP-gateway` | 同上 | `TC-CLT-PROXY-30` | 「代理认证失败 terminal 退出 3 且不静默回退直连」 | existing |
 
 执行证据（2026-12-31 T2，详见 `task-spaces/20261231-050706/T2-result.md` §6）：`bun test tests/components/cli/proxy-config.test.ts tests/components/gateway/proxy-fetch.test.ts tests/components/gateway/proxy-transport.test.ts tests/scenarios/serve-proxy.test.ts` 退出 0，**31 pass / 0 fail**；`bun run typecheck`、`bun run docs:check`、`bun run quality:gate` 退出 0；`bun test` 退出 1，410 pass / 8 fail 且 8 项与改动前环境基线一致（7 项本机缺 `zip`、1 项缺 `AF_LLM_BASE_URL`）。测试桩 `tests/support/proxy-stubs.ts` 与 `tests/fixtures/proxy/`（自签证书仅测试用途，README 注明生成方式）仅使用回环临时端口与占位凭据，不含真实代理/凭据；`dev-worktree/env/client.toml` 保持无代理，`.env.example` 未新增代理环境变量。
+
+## 12 外部可续跑中断与续跑提示词专项（`REQ-0115`，2027-01-01）
+
+来源：根需求 [`REQ-0115`](../../../docs/requirements/REQ-0115-external-interruption-resume-and-human-pause-terminate.md)、根验证用例 [`WS-TC-0129`](../../../docs/test_matrix/WS-TC-0129-external-interruption-resume-and-human-pause-terminate.md)；client 侧规格 [`CMP-result`](components/CMP-result/spec.md) §6、[`CMP-runtime`](components/CMP-runtime/spec.md) §2.5、[`CMP-executor`](components/CMP-executor/spec.md) §2/§4、[`CMP-gateway`](components/CMP-gateway/spec.md) §3 1b；契约两侧最小同步见 [`executor-http-v3`](contracts/executor-http-v3.md) §11.14；场景 `SCN-0001`（扩展 UC-39–UC-45）。沿用普通描述标题（不新增 `TC-*` 锚点），测试与夹具如下：
+
+| 覆盖项 | 场景 | 主责组件 | 测试文件 | 断言摘要 | 状态 |
+|---|---|---|---|---|---|
+| 外部码规则表与正反例 | `REQ-0115` | `CMP-result` | `tests/components/result/interrupt.test.ts` | 三码闭集/优先级；截图式 401/403/408/429/500/503/504/599 正例；未知/400/404/422/非法 JSON/状态冲突/非信封含 401/非独立 token 反例；结构化 `data`/嵌套层优先；网络 token/短句边界 | existing |
+| 结果组装与分类 | `SCN-0001` | `CMP-result` | `tests/components/result/result.test.ts` | 外部码 `classify`/`assemble` 输出 `failed`+`runtime`+外部码且保留原消息；未知码默认终止；旧 timeout/prompt_failed/cancelled 回归 | existing |
+| runtime `session/prompt` 分类 | `SCN-0001` | `CMP-runtime` | `tests/components/runtime/runtime.test.ts`、`tests/fixtures/fake-acp.mjs` | 经 `FAKE_ACP_PROMPT_ERROR`/`FAKE_ACP_NEW_SESSION_ERROR` 覆盖 401 信封、结构化 `data`、403/429/5xx/408/网络失败 e2e；未命中/非法信封保持 `prompt_failed`；`session/new` 来源不分类；进程崩溃/超时/取消/resume 诊断回归 | existing |
+| wire 字段解析与校验 | `SCN-0001` | `CMP-gateway` | `tests/components/gateway/wire.test.ts` | `resumePrompt` trim/内部换行、缺省/空/空白不携带、无 `resumeSessionId` 仍解析、非字符串固定 `protocol_error` 文案、UTF-8 16384/16385 与多字节边界 | existing |
+| 本地请求字段解析 | `SCN-0001` | `CMP-cli` | `tests/components/cli/request.test.ts` | 本地 `resumePrompt` 透传/缺省/空白、非字符串/超长 `RequestError`、trim 后多字节边界 | existing |
+| 最终 prompt 选择与 observation | `SCN-0001` | `CMP-executor` | `tests/components/executor/execute.test.ts`、`tests/components/executor/signal-flow.test.ts` | `parseResumePromptField`、`promptForTask` 模板/默认回退、executor 实际发送与 `observation.prompt` 记录、空白提示词仍发原 `task.prompt`、`resumeSessionId` + 信号契约续跑兼容 | existing |
+| 端到端 serve 场景 | `SCN-0001` | `CMP-cli`/`CMP-executor`/`CMP-gateway` | `tests/scenarios/resume-prompt.test.ts` | stub scheduler + `serve` + `fake-acp`：wire 下发/trim、模板 prompt、默认原 prompt、同 session `session/resume`、运行日志不含提示词；外部 401 结果上报 `failed+runtime+external_gateway_auth_failed`；turn failed 400 仍 `prompt_failed`；1 MiB 超限仍 `payload_too_large` | existing |
+
+执行证据（2027-01-01 T2，详见 `task-spaces/20270101-071413/T2-result.md` §5）：改动前基线 `bun run typecheck` 退出 0、全量 `bun test` 410 pass / 8 fail（7 项缺 `zip`、1 项缺 `AF_LLM_BASE_URL`，既有环境失败）；定向 `bun test tests/components/result tests/components/runtime tests/components/executor tests/components/gateway tests/components/cli/request.test.ts tests/scenarios/confirm-flow.test.ts tests/scenarios/resume-prompt.test.ts` 退出 0（187 pass / 0 fail）；`tests/scenarios/resume-prompt.test.ts` 独立退出 0（4 pass / 0 fail）；`bun run typecheck`、`bun run docs:check`、`bun run quality:gate` 退出 0；最终全量 `bun test` 退出 1（449 pass / 8 fail，8 项与基线一致）；`git diff --check` 退出 0。

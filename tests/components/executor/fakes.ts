@@ -38,6 +38,7 @@ export class MemoryJournal implements JournalPort {
 
 export class FakeRuntime {
   prompts: string[] = [];
+  resumed: string[] = [];
   closed: string[] = [];
   cancelled: string[] = [];
   shutdowns: string[] = [];
@@ -63,6 +64,7 @@ export class FakeRuntime {
     _cwd: string,
     _opts?: { mcpServers?: unknown[]; timeoutMs?: number },
   ): Promise<SessionRef> {
+    this.resumed.push(sessionId);
     const ref = { sessionId, instanceId: instance.instanceId };
     this.#sessions.add(ref.sessionId);
     return ref;

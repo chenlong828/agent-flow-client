@@ -2,7 +2,7 @@
 layer: design
 module: execution-plane
 status: designed
-updated: 2026-12-29
+updated: 2027-01-01
 flow: FLOW-EXEC-001
 scenario: SCN-0001
 domain: 执行面
@@ -54,7 +54,7 @@ tests:
 - 生产：`serve` 通过 `poll` 领取任务并执行。
 - 本地：`run --request` 用同一形状的 `TaskRequest` 触发同一执行内核，只是不经调度器。
 
-本场景不覆盖编排决策（下一节点、评审、分支、fan-out 拆分、回退）、界面与跨 client 迁移。字段级语义见 [`executor-http-v3.md`](../../../../contracts/executor-http-v3.md)。2026-12-29 起初始资料扩展为图片+通用附件：`EXE-06/07` 的 `mediaType` 7 类闭集（4 种图片 + `text/markdown`/`application/zip`/`application/octet-stream`），client wire 严格白名单拒绝未知/空值（`protocol_error`），通用附件保留服务端清洗名/扩展名并按 `sizeBytes`+`sha256` 校验后 0400 原子写入 `<task-space>/inputs/<name>`（不执行/不解压）；poll 能力头固定前缀 `run-inputs,run-input-attachments`（再追加观测能力）。2026-12-29 起补充 token 用量采集与 `usage` 加法兼容（`dashboard-stats-v1` §2）：`CMP-executor` 在 prompt 前/后经 `TokenUsagePort` 采集本次 attempt 主会话新增 token 用量，`CMP-result` 统一 `sanitizeUsage` 后随 `TaskResult.usage`（可选 `cacheReadTokens`/`cacheWriteTokens`/`totalTokens`）落 journal 与上报；无数据/解析失败降级 `null` 且不影响任务语义，旧字段/旧协议兼容。
+本场景不覆盖编排决策（下一节点、评审、分支、fan-out 拆分、回退）、界面与跨 client 迁移。字段级语义见 [`executor-http-v3.md`](../../../../contracts/executor-http-v3.md)。2026-12-29 起初始资料扩展为图片+通用附件：`EXE-06/07` 的 `mediaType` 7 类闭集（4 种图片 + `text/markdown`/`application/zip`/`application/octet-stream`），client wire 严格白名单拒绝未知/空值（`protocol_error`），通用附件保留服务端清洗名/扩展名并按 `sizeBytes`+`sha256` 校验后 0400 原子写入 `<task-space>/inputs/<name>`（不执行/不解压）；poll 能力头固定前缀 `run-inputs,run-input-attachments`（再追加观测能力）。2026-12-29 起补充 token 用量采集与 `usage` 加法兼容（`dashboard-stats-v1` §2）：`CMP-executor` 在 prompt 前/后经 `TokenUsagePort` 采集本次 attempt 主会话新增 token 用量，`CMP-result` 统一 `sanitizeUsage` 后随 `TaskResult.usage`（可选 `cacheReadTokens`/`cacheWriteTokens`/`totalTokens`）落 journal 与上报；无数据/解析失败降级 `null` 且不影响任务语义，旧字段/旧协议兼容。2027-01-01 起补充外部可续跑中断分类与续跑提示词（`REQ-0115` / `WS-TC-0129`）：仅 `session/prompt` 失败按可扩展规则表与受限 `turn failed` 信封/网络信封识别三个外部码（`status=failed`、`class=runtime`；未命中/未知保持 `prompt_failed` 既有终态）；`TaskRequest.resumePrompt` 经 wire/本地请求校验后只在续跑同一 session 且提示词非空时以固定模板发送（不含专家块、不重复原任务提示词），其余情况仍发送原 `task.prompt` 且 `task.prompt` 永不被改写。
 
 ## 2. 入口
 
@@ -187,6 +187,16 @@ tests:
 | UC-37 | 投影缓存兜底与安全 | 日志不可用/无 usage 时使用 `session_projcache` totals（新 session）或 `after-before` 差值（续跑）；非法 sessionId（路径穿越）不读文件返回 `null`；不写 DSH home、不读凭据 |
 | UC-38 | 结果/序列化兼容 | `TaskResult.usage` 五字段经 `CMP-result` 透传/过滤（非法字段丢弃、整对象无有效字段→`null`），journal 读回/`P-02` 请求体/`run` stdout 不丢字段；旧 `inputTokens`/`outputTokens`/`null` 合法；旧 orchestrator 忽略新字段不报错 |
 
+### 外部可续跑中断与续跑提示词（2027-01-01，`REQ-0115`）
+
+| ID | 用例 | 期望行为 |
+|---|---|---|
+| UC-39 | 外部网关认证失败（截图式 401） | `session/prompt` JSON-RPC error 结构化 `data` 或受限 `Internal error: turn failed: <status>: {json}` 信封命中 401/403 + `authentication_failed`/`permission_error` 等 → `status=failed`、`error.class=runtime`、`error.code=external_gateway_auth_failed`，`message` 保持原文本 |
+| UC-40 | 外部上游/网络失败与默认终止 | 429/408/5xx + 上游码或 `type` → `external_upstream_unavailable`；网络 token/精确短句 → `external_network_failed`；400/404/422、未知码、非法 JSON、状态冲突、非 `turn failed` 信封、`session/new`/`session/resume` 等其他来源与全部未知文本不分类，保持 `prompt_failed` 既有 `failed` 终态（规则可扩展、默认终止） |
+| UC-41 | 续跑提示词字段解析/校验/透传 | wire 与本地请求解析 `TaskRequest.resumePrompt`：缺省/空/纯空白不携带，trim 后保留；非字符串/超 16384 UTF-8 字节分别以固定 `protocol_error`/`RequestError` 拒绝；不依赖 `resumeSessionId` |
+| UC-42 | 续跑最终 prompt 与 observation | `resumeSessionId` 存在且 `resumePrompt` 非空时发送固定续跑模板（task-space 定位 + `[人工续跑提示]` + 原文，无 `[专家]` 块、不重复原 `task.prompt`）；缺失/空白/普通任务原样发送 `task.prompt`；`observation.prompt` 记录实际发送文本；`serve` 1 MiB 检查覆盖最终文本 |
+| UC-43 | 延端到端与日志边界 | stub scheduler + `serve` + fake ACP：wire 下发/trim、同 session `session/resume`、运行日志不含续跑提示词；外部 401 端到端上报外部码；turn failed 400 仍 `prompt_failed`；超限仍 `payload_too_large` |
+
 ## 6. 可靠性需求与门禁
 
 `R-01`…`R-10` 的定义与 owner 见 [`REQ-0002`](../../../../../requirements/REQ-0002-execution-reliability.md) §4。
@@ -224,6 +234,8 @@ UC 到测试文件的完整映射见 [`test-matrix.md`](../../../../test-matrix.
 | UC-32…UC-37 采集器/降级/续跑/子代理/投影缓存/短重试/安全 + `runtime.test.ts` 归一 | `tests/components/runtime/dsh-usage.test.ts`（夹具 `tests/components/runtime/dsh-usage-fixture.ts`）、`tests/components/runtime/runtime.test.ts` | 11 条 + 1 条；T2 实跑通过 |
 | UC-35/UC-36/UC-38 执行内核集成（成功/失败/超时/取消、续跑、旧协议、无 DSH home、端口异常、未注入端口） | `tests/components/executor/execute-usage.test.ts` | 9 条；通过 |
 | UC-38 `CMP-result` 透传/旧字段兼容/非法过滤/失败取消超时带 usage | `tests/components/result/usage.test.ts` | 4 条；通过 |
+| UC-39/UC-40 外部中断分类规则/运行时分流/结果映射 | `tests/components/result/interrupt.test.ts`、`tests/components/result/result.test.ts`、`tests/components/runtime/runtime.test.ts`（夹具 `tests/fixtures/fake-acp.mjs` 的 `FAKE_ACP_PROMPT_ERROR`/`FAKE_ACP_NEW_SESSION_ERROR`/`FAKE_ACP_PROMPT_LOG`） | 2027-01-01 定向集 187 pass / 0 fail；`tests/components/result/interrupt.test.ts` 覆盖规则闭集与正反例 |
+| UC-41/UC-42/UC-43 续跑提示词解析/组装/observation/端到端 | `tests/components/gateway/wire.test.ts`、`tests/components/cli/request.test.ts`、`tests/components/executor/execute.test.ts`、`tests/components/executor/signal-flow.test.ts`、`tests/scenarios/resume-prompt.test.ts` | 2027-01-01 上述定向集通过；`tests/scenarios/resume-prompt.test.ts` 4 pass / 0 fail |
 | UC-38 journal/`P-02`/端到端 | `tests/components/store/journal.test.ts`、`tests/components/gateway/gateway.test.ts`、`tests/scenarios/s0-exec.test.ts`、`tests/fixtures/fake-acp.mjs` | 各新增 1 条；T2 定向 7 文件 59 pass / 0 fail，全量 `bun test` 358 pass / 8 既有环境失败（7 项缺 `zip`、1 项主机 PATH 有 `dsh`，与本次改动无关） |
 
 ## 8. 覆盖边界

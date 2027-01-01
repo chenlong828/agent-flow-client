@@ -23,6 +23,73 @@ describe("错误分类", () => {
   });
 });
 
+describe("外部可续跑中断结果（REQ-0115）", () => {
+  test("三个外部码映射为 runtime，不改变既有错误类别", () => {
+    for (const code of [
+      "external_gateway_auth_failed",
+      "external_upstream_unavailable",
+      "external_network_failed",
+    ]) {
+      expect(classify({ code, message: "x" })).toEqual({ class: "runtime", code });
+    }
+    // 未列入清单/未知错误码保持既有默认 internal 分类。
+    expect(classify({ code: "external_unknown_failed", message: "x" })).toEqual({
+      class: "internal",
+      code: "external_unknown_failed",
+    });
+  });
+
+  test("assemble 输出 failed + runtime + 外部码，保留原错误消息", () => {
+    const message =
+      '-32603: Internal error: turn failed: 401: {"cause":"Full authentication is required to access this resource","code":"authentication_failed","httpStatus":401,"type":"authentication_error"}';
+    const result = assemble(
+      outcome({
+        finalText: "partial",
+        stopReason: null,
+        error: { code: "external_gateway_auth_failed", message, class: "runtime" },
+      }),
+      { taskId: "t-ext", attempt: 2, maxResultBytes: 1024 },
+    );
+    expect(result.status).toBe("failed");
+    expect(result.stopReason).toBeNull();
+    expect(result.error).toEqual({
+      class: "runtime",
+      code: "external_gateway_auth_failed",
+      message,
+    });
+    expect(result.error?.message).toContain("Full authentication is required to access this resource");
+  });
+
+  test("旧 timeout / prompt_failed / cancelled 回归不变", () => {
+    const promptFailed = assemble(
+      outcome({ error: { code: "prompt_failed", message: "boom", class: "runtime" } }),
+      { taskId: "t-pf", attempt: 1, maxResultBytes: 1024 },
+    );
+    expect(promptFailed.status).toBe("failed");
+    expect(promptFailed.error).toEqual({ class: "runtime", code: "prompt_failed", message: "boom" });
+
+    for (const [code, expectedStatus] of [
+      ["timeout", "timeout"],
+      ["prompt_timeout", "timeout"],
+      ["idle_timeout", "timeout"],
+    ] as const) {
+      const timeout = assemble(
+        outcome({ error: { code, message: "超时", class: "timeout" } }),
+        { taskId: "t-to", attempt: 1, maxResultBytes: 1024 },
+      );
+      expect(timeout.status).toBe(expectedStatus);
+      expect(timeout.error).toEqual({ class: "timeout", code, message: "超时" });
+    }
+
+    const cancelled = assemble(
+      outcome({ error: { code: "cancelled", message: "任务被取消", class: "cancelled" } }),
+      { taskId: "t-c", attempt: 1, maxResultBytes: 1024 },
+    );
+    expect(cancelled.status).toBe("cancelled");
+    expect(cancelled.error).toEqual({ class: "cancelled", code: "cancelled", message: "任务被取消" });
+  });
+});
+
 describe("UTF-8 截断", () => {
   test("刚好等于上限不截断", () => {
     expect(truncate("abc", 3)).toEqual({ text: "abc", truncated: false });

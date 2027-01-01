@@ -82,10 +82,31 @@ function appendTokenUsageSessionLog() {
   appendFileSync(path, `${lines.join("\n")}\n`);
 }
 
+function configuredError(envName) {
+  const raw = process.env[envName];
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed !== null && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 function handlePrompt(id, params) {
   const sessionId = params.sessionId;
   const text = params.prompt?.[0]?.text ?? "";
   appendTokenUsageSessionLog();
+  if (process.env.FAKE_ACP_PROMPT_LOG) {
+    const logPath = process.env.FAKE_ACP_PROMPT_LOG;
+    mkdirSync(dirname(logPath), { recursive: true });
+    appendFileSync(logPath, `${JSON.stringify({ sessionId, text })}\n`);
+  }
+  const promptError = configuredError("FAKE_ACP_PROMPT_ERROR");
+  if (promptError !== null) {
+    send({ jsonrpc: "2.0", id, error: promptError });
+    return;
+  }
   if (text.includes("CRASH")) {
     setTimeout(() => process.exit(3), 10);
     return;
@@ -167,6 +188,11 @@ function onLine(line) {
       result(message.id, { protocolVersion: 1, agentCapabilities: {}, authMethods: [] });
       return;
     case "session/new": {
+      const newSessionError = configuredError("FAKE_ACP_NEW_SESSION_ERROR");
+      if (newSessionError !== null) {
+        send({ jsonrpc: "2.0", id: message.id, error: newSessionError });
+        return;
+      }
       const mcpServers = message.params?.mcpServers ?? [];
       if (process.env.FAKE_ACP_MCP_FILE) {
         appendFileSync(process.env.FAKE_ACP_MCP_FILE, `${JSON.stringify(mcpServers)}\n`);

@@ -2,6 +2,7 @@ import type { RuntimeFailure, SessionOutcome } from "../executor/ports.ts";
 import type { ErrorClass, ResultStatus, TaskError, TaskResult } from "../executor/types.ts";
 import { SIGNAL_LIMITS, type TaskSignal } from "../signal/contract.ts";
 import { sanitizeUsage } from "../shared/usage.ts";
+import { EXTERNAL_INTERRUPT_CODES } from "./interrupt.ts";
 
 /** 结果体里除 message 与 signals 之外字段的 JSON 开销余量（A-04）。 */
 const RESULT_JSON_GUARD_BYTES = 1024;
@@ -31,6 +32,7 @@ const MAPPING: readonly MappingRule[] = [
   { codes: ["not_prepared", "layout_invalid", "path_escape", "permission_denied", "disk_full"], class: "workspace" },
   { codes: ["download_failed", "checksum_mismatch", "unpack_failed", "invalid_skill_format", "io_error", "package_not_found", "input_fetch_failed", "input_checksum_mismatch", "input_path_invalid"], class: "asset" },
   { codes: ["spawn_failed", "process_exited", "prompt_failed", "session_log_too_large"], class: "runtime" },
+  { codes: EXTERNAL_INTERRUPT_CODES, class: "runtime" },
   { codes: ["protocol_error", "signal_prepare_failed", "signal_mount_failed"], class: "protocol" },
   { codes: ["cancelled"], class: "cancelled" },
   { codes: ["timeout", "prompt_timeout", "idle_timeout"], class: "timeout" },

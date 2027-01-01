@@ -8,7 +8,10 @@ import type { InstanceHandle } from "../../../src/components/executor/ports.ts";
 
 const fakeAcp = join(import.meta.dir, "../../../tests/fixtures/fake-acp.mjs");
 
-async function fixture(permission: "allow" | "deny" = "allow"): Promise<{
+async function fixture(
+  permission: "allow" | "deny" = "allow",
+  extraEnv: Record<string, string> = {},
+): Promise<{
   runtime: AcpRuntime;
   handle: InstanceHandle;
   cwd: string;
@@ -22,7 +25,7 @@ async function fixture(permission: "allow" | "deny" = "allow"): Promise<{
   await Bun.write(join(cwd, ".keep"), "");
   const runtime = new AcpRuntime({
     command: { command: process.execPath, args: [fakeAcp] },
-    env: { ...process.env, FAKE_ACP_PID_FILE: pidFile },
+    env: { ...process.env, FAKE_ACP_PID_FILE: pidFile, ...extraEnv },
     permission,
   });
   const handle = await runtime.ensureInstance({ instanceId: "i-1", dshHome: home, containerRoot: cwd });
@@ -97,6 +100,105 @@ describe("ACP 会话", () => {
     const ok = await runtime.prompt(fresh, "AGAIN", { signal: new AbortController().signal, timeoutMs: 5000 });
     expect(ok.finalText).toContain("OK-AGAIN");
     await runtime.shutdownInstance(again, "graceful");
+  });
+});
+
+describe("外部可续跑中断分类（REQ-0115）", () => {
+  async function promptErrorOutcome(error: { code?: number; message: string; data?: unknown }) {
+    const { runtime, handle, cwd } = await fixture("allow", {
+      FAKE_ACP_PROMPT_ERROR: JSON.stringify({ code: error.code ?? -32603, message: error.message, ...(error.data === undefined ? {} : { data: error.data }) }),
+    });
+    const session = await runtime.newSession(handle, cwd);
+    const outcome = await runtime.prompt(session, "HELLO", { signal: new AbortController().signal, timeoutMs: 5000 });
+    await runtime.shutdownInstance(handle, "force");
+    return outcome;
+  }
+
+  test("截图式 401 网关认证失败信封 → external_gateway_auth_failed（保留原消息）", async () => {
+    const message =
+      'Internal error: turn failed: 401: {"cause":"Full authentication is required to access this resource","code":"authentication_failed","httpStatus":401,"message":"Authentication required","type":"authentication_error"}';
+    const outcome = await promptErrorOutcome({ message });
+    expect(outcome.error).toEqual({
+      code: "external_gateway_auth_failed",
+      message: `-32603: ${message}`,
+      class: "runtime",
+    });
+  });
+
+  test("结构化 error.data 优先（message 无信封）→ 外部码", async () => {
+    const outcome = await promptErrorOutcome({
+      message: "Internal error",
+      data: { upstream: { httpStatus: 401, code: "authentication_failed", type: "authentication_error" } },
+    });
+    expect(outcome.error).toEqual({
+      code: "external_gateway_auth_failed",
+      message: "-32603: Internal error",
+      class: "runtime",
+    });
+  });
+
+  test("403/429/5xx/408 映射 external_gateway_auth_failed 或 external_upstream_unavailable", async () => {
+    const cases: Array<[string, string]> = [
+      ['Internal error: turn failed: 403: {"type":"permission_error"}', "external_gateway_auth_failed"],
+      ['Internal error: turn failed: 429: {"type":"rate_limit_error"}', "external_upstream_unavailable"],
+      ['Internal error: turn failed: 503: {"code":"service_unavailable"}', "external_upstream_unavailable"],
+      ['Internal error: turn failed: 504: {}', "external_upstream_unavailable"],
+      ['Internal error: turn failed: 500: {"code":"api_error"}', "external_upstream_unavailable"],
+      ['Internal error: turn failed: 408: {}', "external_upstream_unavailable"],
+    ];
+    for (const [message, expected] of cases) {
+      const outcome = await promptErrorOutcome({ message });
+      expect(outcome.error).toEqual({ code: expected, message: `-32603: ${message}`, class: "runtime" });
+    }
+  });
+
+  test("网络错误信封 → external_network_failed", async () => {
+    for (const message of [
+      "Internal error: turn failed: fetch failed",
+      "Internal error: turn failed: connect ECONNREFUSED 127.0.0.1:443",
+      "Internal error: turn failed: request failed: ECONNRESET",
+      "Internal error: turn failed: UND_ERR_CONNECT_TIMEOUT",
+      "Internal error: turn failed: Network Error",
+    ]) {
+      const outcome = await promptErrorOutcome({ message });
+      expect(outcome.error).toEqual({ code: "external_network_failed", message: `-32603: ${message}`, class: "runtime" });
+    }
+  });
+
+  test("未命中清单/非法信封/非信封文本保持 prompt_failed（默认终止）", async () => {
+    for (const error of [
+      { message: 'Internal error: turn failed: 400: {"code":"invalid_request_error"}' },
+      { message: "401 unauthorized from tool output" },
+      { message: "Internal error: turn failed: 401: {not-json" },
+      { message: 'Internal error: turn failed: 401: {"httpStatus":500,"code":"authentication_failed"}' },
+      { message: "Internal error", data: { httpStatus: "401", code: 401 } },
+      { message: "unknown upstream problem" },
+    ]) {
+      const outcome = await promptErrorOutcome(error);
+      expect(outcome.error).toEqual({
+        code: "prompt_failed",
+        message: `-32603: ${error.message}`,
+        class: "runtime",
+      });
+    }
+  });
+
+  test("session/new 错误不归外部可续跑（来源限制）", async () => {
+    const externalMessage = 'Internal error: turn failed: 401: {"code":"authentication_failed","httpStatus":401}';
+    const { runtime, handle, cwd } = await fixture("allow", {
+      FAKE_ACP_NEW_SESSION_ERROR: JSON.stringify({
+        code: -32603,
+        message: externalMessage,
+        data: { upstream: { httpStatus: 401, code: "authentication_failed" } },
+      }),
+    });
+    const caught = (await runtime.newSession(handle, cwd).catch((error: unknown) => error)) as {
+      code?: string;
+      message?: string;
+    };
+    expect(caught.code).toBe("prompt_failed");
+    expect(caught.message).toBe(`-32603: ${externalMessage}`);
+    await runtime.shutdownInstance(handle, "force");
   });
 });
 

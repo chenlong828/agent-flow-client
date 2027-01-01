@@ -2,6 +2,7 @@ import type {
   InstanceHandle,
   InstanceSpec,
   PromptOptions,
+  RuntimeFailure,
   RuntimePort,
   SessionOutcome,
   SessionRef,
@@ -13,6 +14,7 @@ import { RuntimeState, type SessionState } from "./runtime-state.ts";
 import { startPromptTimers } from "./prompt-timers.ts";
 import { startInstance } from "./runtime-instance.ts";
 import type { RuntimeOptions } from "./runtime-options.ts";
+import { classifyPromptFailure } from "../result/interrupt.ts";
 
 export type { RuntimeOptions } from "./runtime-options.ts";
 export { DshSessionUsageReader } from "./dsh-usage.ts";
@@ -142,8 +144,7 @@ export class AcpRuntime implements RuntimePort {
       state.stopReason = typeof result.stopReason === "string" ? result.stopReason : null;
     } catch (error) {
       if (!state.timedOut && !opts.signal.aborted && !state.cancelRequested) {
-        const failure = asRuntimeError(error, "prompt_failed", "prompt 失败");
-        state.error = { code: failure.code, message: failure.message, class: failure.code === "timeout" ? "timeout" : "runtime" };
+        state.error = promptFailure(error);
       }
     } finally {
       stopTimers();
@@ -250,4 +251,15 @@ function outcomeOf(state: SessionState): SessionOutcome {
 
 function asRuntimeError(error: unknown, fallback: "protocol_error" | "prompt_failed", prefix: string): RuntimeError {
   return error instanceof RuntimeError ? error : new RuntimeError(fallback, `${prefix}：${(error as Error).message}`);
+}
+
+/** 只有 session/prompt 失败进入外部可续跑分类（T1 §2.2）；未命中保持既有 prompt_failed/终态。 */
+function promptFailure(error: unknown): RuntimeFailure {
+  const failure = asRuntimeError(error, "prompt_failed", "prompt 失败");
+  const externalCode = classifyPromptFailure(failure.message, failure.data);
+  return {
+    code: externalCode ?? failure.code,
+    message: failure.message,
+    class: externalCode !== null ? "runtime" : failure.code === "timeout" ? "timeout" : "runtime",
+  };
 }

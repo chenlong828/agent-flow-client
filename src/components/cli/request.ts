@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import type { SkillPackage, SkillSet, TaskRequest } from "../executor/types.ts";
+import { MAX_RESUME_PROMPT_BYTES, parseResumePromptField } from "../executor/resume-prompt.ts";
 import { parseConfirmation, parseResultSignal } from "../signal/contract.ts";
 
 export type LocalRunRequest = { task: TaskRequest };
@@ -30,6 +31,14 @@ function optionalString(source: Record<string, unknown>, key: string): string | 
   if (value === undefined) return undefined;
   if (typeof value !== "string") throw new RequestError(`${key} 必须是字符串`);
   return value;
+}
+
+function optionalResumePrompt(source: Record<string, unknown>): string | undefined {
+  const parsed = parseResumePromptField(source.resumePrompt);
+  if (parsed.kind === "absent") return undefined;
+  if (parsed.kind === "present") return parsed.value;
+  if (parsed.kind === "invalid_type") throw new RequestError("resumePrompt 必须是字符串");
+  throw new RequestError(`resumePrompt 不能超过 ${MAX_RESUME_PROMPT_BYTES} 字节`);
 }
 
 function requiredInt(source: Record<string, unknown>, key: string, label: string): number {
@@ -84,6 +93,7 @@ export async function loadLocalRequest(path: string): Promise<LocalRunRequest> {
   const resultSignal = parseResultSignal(root.resultSignal);
   const confirmation = parseConfirmation(root.confirmation);
   const resumeSessionId = optionalString(root, "resumeSessionId");
+  const resumePrompt = optionalResumePrompt(root);
   const rawTaskSpace = typeof root.taskSpacePath === "string" && root.taskSpacePath !== ""
     ? root.taskSpacePath
     : join(workspacePath, ".agent-flow", "task", requiredString(root, "taskId", "taskId"));
@@ -102,6 +112,7 @@ export async function loadLocalRequest(path: string): Promise<LocalRunRequest> {
       ...(resultSignal === undefined ? {} : { resultSignal }),
       ...(confirmation === undefined ? {} : { confirmation }),
       ...(resumeSessionId === undefined ? {} : { resumeSessionId }),
+      ...(resumePrompt === undefined ? {} : { resumePrompt }),
     },
   };
 }

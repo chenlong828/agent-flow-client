@@ -10,6 +10,7 @@ import type {
   TaskRequest,
 } from "../executor/types.ts";
 import { parseConfirmation, parseResultSignal } from "../signal/contract.ts";
+import { MAX_RESUME_PROMPT_BYTES, parseResumePromptField } from "../executor/resume-prompt.ts";
 import { GatewayError } from "./errors.ts";
 
 export type WireRecord = Record<string, unknown>;
@@ -72,6 +73,14 @@ function parseTask(raw: unknown): TaskRequest {
   const task = asRecord(raw, "tasks[]");
   const resultSignal = parseResultSignal(task.resultSignal);
   const confirmation = parseConfirmation(task.confirmation);
+  const parsedResumePrompt = parseResumePromptField(task.resumePrompt);
+  if (parsedResumePrompt.kind === "invalid_type") {
+    throw new GatewayError("protocol_error", "调度器响应字段非法：resumePrompt");
+  }
+  if (parsedResumePrompt.kind === "too_large") {
+    throw new GatewayError("protocol_error", `调度器响应字段非法：resumePrompt 不能超过 ${MAX_RESUME_PROMPT_BYTES} 字节`);
+  }
+  const resumePrompt = parsedResumePrompt.kind === "present" ? parsedResumePrompt.value : undefined;
   return {
     taskId: asString(task.taskId, "taskId"),
     instanceId: asString(task.instanceId, "instanceId"),
@@ -88,6 +97,7 @@ function parseTask(raw: unknown): TaskRequest {
     ...(typeof task.resumeSessionId === "string" && task.resumeSessionId !== ""
       ? { resumeSessionId: task.resumeSessionId }
       : {}),
+    ...(resumePrompt === undefined ? {} : { resumePrompt }),
   };
 }
 

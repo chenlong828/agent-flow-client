@@ -66,6 +66,66 @@ describe("P-01 结果信号解析（C-13）", () => {
   });
 });
 
+describe("REQ-0115 续跑提示词解析（wire）", () => {
+  test("合法字符串透传并 trim（保留内部换行与空白）", () => {
+    const response = parsePollResponse(
+      pollBody({ ...baseTask, resumeSessionId: "s-1", resumePrompt: "  第一行\n  第二行  " }),
+    );
+    expect(response.tasks[0]?.resumeSessionId).toBe("s-1");
+    expect(response.tasks[0]?.resumePrompt).toBe("第一行\n  第二行");
+  });
+
+  test("缺省/空串/纯空白不携带字段（旧调度器与默认继续语义兼容）", () => {
+    for (const value of [undefined, "", "   ", "\n\t  \n"]) {
+      const task = value === undefined ? baseTask : { ...baseTask, resumePrompt: value };
+      const response = parsePollResponse(pollBody(task));
+      expect("resumePrompt" in (response.tasks[0] as object)).toBe(false);
+    }
+  });
+
+  test("无 resumeSessionId 时字段仍按同一规则解析并携带", () => {
+    const response = parsePollResponse(pollBody({ ...baseTask, resumePrompt: "提示" }));
+    expect(response.tasks[0]?.resumeSessionId).toBeUndefined();
+    expect(response.tasks[0]?.resumePrompt).toBe("提示");
+  });
+
+  test("非字符串 → protocol_error（固定消息）", () => {
+    for (const bad of [null, 1, true, {}, []]) {
+      let caught: unknown;
+      try {
+        parsePollResponse(pollBody({ ...baseTask, resumePrompt: bad }));
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(GatewayError);
+      expect((caught as GatewayError).code).toBe("protocol_error");
+      expect((caught as GatewayError).message).toBe("调度器响应字段非法：resumePrompt");
+    }
+  });
+
+  test("trim 后 UTF-8 字节上限 16384：边界通过，超 1 字节拒绝（含多字节字符与外围空白）", () => {
+    const exact = "a".repeat(16384);
+    const accepted = parsePollResponse(pollBody({ ...baseTask, resumePrompt: `  ${exact}  ` }));
+    expect(accepted.tasks[0]?.resumePrompt).toBe(exact);
+
+    const tooLong = "a".repeat(16385);
+    expect(() => parsePollResponse(pollBody({ ...baseTask, resumePrompt: tooLong }))).toThrow(GatewayError);
+
+    const unicodeOk = "你".repeat(5461); // 16383 字节
+    expect(parsePollResponse(pollBody({ ...baseTask, resumePrompt: unicodeOk })).tasks[0]?.resumePrompt).toBe(unicodeOk);
+    const unicodeTooLong = "你".repeat(5462); // 16386 字节
+    let caught: unknown;
+    try {
+      parsePollResponse(pollBody({ ...baseTask, resumePrompt: unicodeTooLong }));
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(GatewayError);
+    expect((caught as GatewayError).code).toBe("protocol_error");
+    expect((caught as GatewayError).message).toContain("resumePrompt");
+  });
+});
+
 describe("EXE-06 初始资料解析", () => {
   const runId = "run-1";
   const sha = "a".repeat(64);
